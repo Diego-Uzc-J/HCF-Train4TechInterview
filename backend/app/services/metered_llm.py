@@ -1,8 +1,12 @@
 """Cliente de modelo que cuenta cada llamada contra el límite horario del usuario."""
+import logging
 from typing import Any
 
 from app.repositories.rate_repo import MODEL_CALLS, RateLimiter
 from app.services.bedrock_client import ModelResponse
+
+
+logger = logging.getLogger(__name__)
 
 
 class MeteredLLM:
@@ -24,4 +28,6 @@ class MeteredLLM:
 
     def generate(self, system: str, user: str, **kwargs: Any) -> ModelResponse:
         self._limiter.consume(self._user_id, MODEL_CALLS)
+        # Una línea por llamada real al modelo: base de la métrica de gasto (ver template.yaml).
+        logger.info("model_call model=%s", self._inner.model_id)
         return self._inner.generate(system, user, **kwargs)

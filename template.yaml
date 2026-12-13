@@ -1,6 +1,6 @@
 AWSTemplateFormatVersion: "2010-09-09"
 Transform: AWS::Serverless-2016-10-31
-Description: Copiloto de Entrevistas Técnicas (MVP hackathon AWS) - Tasks 1-9
+Description: Copiloto de Entrevistas Técnicas (MVP hackathon AWS) - Tasks 1-10
 
 Parameters:
   StageName:
@@ -48,8 +48,27 @@ Parameters:
     MinValue: 1
     Description: Días de retención de sesiones, turnos y evaluaciones (incluye la IP).
 
+  AlertEmail:
+    Type: String
+    Default: ""
+    Description: >-
+      Correo que recibe las alarmas. Vacío crea las alarmas sin suscripción (se ven en la consola de CloudWatch).
+      Si se indica, AWS envía un correo de confirmación que hay que aceptar.
+  InjectionAttemptsAlarmThreshold:
+    Type: Number
+    Default: 5
+    MinValue: 1
+    Description: Intentos de inyección (que cuentan para el bloqueo) en 5 minutos que disparan la alarma.
+  ModelCallsAlarmThreshold:
+    Type: Number
+    Default: 200
+    MinValue: 1
+    Description: >-
+      Llamadas al modelo en una hora, sumando todos los usuarios, que disparan la alarma de gasto.
+      Una entrevista de 5 preguntas usa 11.
 Conditions:
   CustomCorsOrigin: !Not [!Equals [!Ref CorsAllowedOrigin, ""]]
+  HasAlertEmail: !Not [!Equals [!Ref AlertEmail, ""]]
 
 Globals:
   Function:
@@ -402,9 +421,101 @@ Resources:
       LogGroupName: !Sub /aws/lambda/${AWS::StackName}-api
       RetentionInDays: !Ref LogRetentionDays
 
+  # ---------- Observabilidad (Task 10) ----------
+  # Los logs de la Lambda son JSON (ver backend/app/observability.py): los filtros leen campos.
+  AlarmTopic:
+    Type: AWS::SNS::Topic
+    Properties:
+      DisplayName: !Sub ${AWS::StackName} alarmas
+  AlarmEmailSubscription:
+    Type: AWS::SNS::Subscription
+    Condition: HasAlertEmail
+    Properties:
+      TopicArn: !Ref AlarmTopic
+      Protocol: email
+      Endpoint: !Ref AlertEmail
+  InjectionAttemptsMetricFilter:
+    Type: AWS::Logs::MetricFilter
+    Properties:
+      LogGroupName: !Ref ApiFunctionLogGroup
+      # Entradas bloqueadas que suman al bloqueo del usuario (RS3.3).
+      FilterPattern: '{ ($.event = "guardrail_blocked") && ($.stage = "INPUT") && ($.counted IS TRUE) }'
+      MetricTransformations:
+        - MetricNamespace: InterviewCopilot
+          MetricName: InjectionAttempts
+          MetricValue: "1"
+          DefaultValue: 0
+  UserBlockedMetricFilter:
+    Type: AWS::Logs::MetricFilter
+    Properties:
+      LogGroupName: !Ref ApiFunctionLogGroup
+      # Peticiones rechazadas con 403 porque el usuario está bloqueado.
+      FilterPattern: '{ $.event = "user_blocked" }'
+      MetricTransformations:
+        - MetricNamespace: InterviewCopilot
+          MetricName: BlockedRequests
+          MetricValue: "1"
+          DefaultValue: 0
+  ModelCallsMetricFilter:
+    Type: AWS::Logs::MetricFilter
+    Properties:
+      LogGroupName: !Ref ApiFunctionLogGroup
+      FilterPattern: '{ $.event = "model_call" }'
+      MetricTransformations:
+        - MetricNamespace: InterviewCopilot
+          MetricName: ModelCalls
+          MetricValue: "1"
+          DefaultValue: 0
+  Api5xxAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmDescription: La API devolvió errores 5xx (fallo de la Lambda, de Bedrock o del guardrail).
+      Namespace: AWS/ApiGateway
+      MetricName: 5XXError
+      Dimensions:
+        - Name: ApiName
+          Value: !Sub ${AWS::StackName}-api
+        - Name: Stage
+          Value: !Ref StageName
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 3
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref AlarmTopic]
+  InjectionAttemptsAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmDescription: Muchos intentos de inyección en poco tiempo (ataque, o falsos positivos del guardrail).
+      Namespace: InterviewCopilot
+      MetricName: InjectionAttempts
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: !Ref InjectionAttemptsAlarmThreshold
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref AlarmTopic]
+  ModelSpendAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmDescription: >-
+        Llamadas al modelo en una hora por encima de lo esperado. Como el registro es abierto y los
+        límites son por usuario, varias cuentas pueden multiplicar el gasto en Bedrock.
+      Namespace: InterviewCopilot
+      MetricName: ModelCalls
+      Statistic: Sum
+      Period: 3600
+      EvaluationPeriods: 1
+      Threshold: !Ref ModelCallsAlarmThreshold
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref AlarmTopic]
   Api:
     Type: AWS::Serverless::Api
     Properties:
+      Name: !Sub ${AWS::StackName}-api
       StageName: !Ref StageName
       # Todas las rutas exigen firma SigV4 de un usuario autenticado (RS1.1). Sin firma,
       # API Gateway responde 403 sin llegar a la Lambda. Solo /health es público.
@@ -501,6 +612,11 @@ Resources:
             Method: ANY
 
 Outputs:
+  AlarmTopicArn:
+    Description: Tema SNS de las alarmas (Api5xxAlarm, InjectionAttemptsAlarm, ModelSpendAlarm)
+    Value: !Ref AlarmTopic
+  LogGroupName:
+    Value: !Ref ApiFunctionLogGroup
   ApiUrl:
     Description: URL base de la API
     Value: !Sub https://${Api}.execute-api.${AWS::Region}.${AWS::URLSuffix}/${StageName}

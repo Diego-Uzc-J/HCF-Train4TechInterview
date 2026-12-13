@@ -273,3 +273,64 @@ def test_las_cabeceras_de_seguridad_del_frontend():
 def test_las_salidas_del_frontend():
     for output in ("FrontendUrl", "FrontendBucketName", "FrontendDistributionId"):
         assert output in TEMPLATE["Outputs"]
+
+
+# ---------- Task 10: observabilidad y mínimo privilegio ----------
+FUNCTION = RESOURCES["ApiFunction"]["Properties"]
+
+
+def test_la_lambda_solo_tiene_las_acciones_previstas():
+    """RS5.3: InvokeModel, ApplyGuardrail y las acciones de la tabla. Nada más."""
+    actions = set()
+    for policy in FUNCTION["Policies"]:
+        for statement in policy["Statement"]:
+            assert statement["Effect"] == "Allow"
+            raw = statement["Action"]
+            actions |= set(raw if isinstance(raw, list) else [raw])
+    assert actions == {
+        "dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:UpdateItem", "dynamodb:Query",
+        "bedrock:ApplyGuardrail", "bedrock:InvokeModel",
+    }
+
+
+def test_la_lambda_solo_usa_politicas_en_linea():
+    # Sin plantillas de políticas ni ARNs administrados: SAM solo añade AWSLambdaBasicExecutionRole (logs).
+    assert all(isinstance(p, dict) and set(p) == {"Version", "Statement"} for p in FUNCTION["Policies"])
+
+
+def test_las_politicas_de_dynamodb_estan_limitadas_a_la_tabla_y_su_indice():
+    (statement,) = [s for p in FUNCTION["Policies"] for s in p["Statement"] if s["Sid"] == "InterviewTableAccess"]
+    assert statement["Resource"] == [{"GetAtt": "InterviewTable.Arn"}, {"Sub": "${InterviewTable.Arn}/index/GSI1"}]
+    assert "*" not in str(statement["Resource"])
+
+
+def test_los_filtros_de_metricas_leen_el_log_json_de_la_lambda():
+    filters = {n: r["Properties"] for n, r in RESOURCES.items() if r["Type"] == "AWS::Logs::MetricFilter"}
+    assert set(filters) == {"InjectionAttemptsMetricFilter", "UserBlockedMetricFilter", "ModelCallsMetricFilter"}
+    for props in filters.values():
+        assert props["LogGroupName"] == {"Ref": "ApiFunctionLogGroup"}
+        assert props["MetricTransformations"][0]["MetricNamespace"] == "InterviewCopilot"
+    patterns = {p["MetricTransformations"][0]["MetricName"]: p["FilterPattern"] for p in filters.values()}
+    assert '$.event = "guardrail_blocked"' in patterns["InjectionAttempts"] and "$.counted IS TRUE" in patterns["InjectionAttempts"]
+    assert '$.event = "user_blocked"' in patterns["BlockedRequests"]
+    assert '$.event = "model_call"' in patterns["ModelCalls"]
+
+
+def test_las_alarmas_notifican_al_tema_y_no_se_activan_sin_datos():
+    alarms = {n: r["Properties"] for n, r in RESOURCES.items() if r["Type"] == "AWS::CloudWatch::Alarm"}
+    assert set(alarms) == {"Api5xxAlarm", "InjectionAttemptsAlarm", "ModelSpendAlarm"}
+    for alarm in alarms.values():
+        assert alarm["AlarmActions"] == [{"Ref": "AlarmTopic"}]
+        assert alarm["TreatMissingData"] == "notBreaching"
+    assert alarms["Api5xxAlarm"]["MetricName"] == "5XXError" and alarms["Api5xxAlarm"]["Namespace"] == "AWS/ApiGateway"
+
+
+def test_la_alarma_de_5xx_apunta_a_la_api_por_su_nombre():
+    assert API["Name"] == {"Sub": "${AWS::StackName}-api"}
+    dims = {d["Name"]: d["Value"] for d in RESOURCES["Api5xxAlarm"]["Properties"]["Dimensions"]}
+    assert dims == {"ApiName": {"Sub": "${AWS::StackName}-api"}, "Stage": {"Ref": "StageName"}}
+
+
+def test_la_suscripcion_por_correo_es_opcional():
+    assert RESOURCES["AlarmEmailSubscription"]["Condition"] == "HasAlertEmail"
+    assert TEMPLATE["Parameters"]["AlertEmail"]["Default"] == ""

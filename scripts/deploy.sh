@@ -10,7 +10,7 @@ export PATH="$PWD/.venv/bin:$PATH"
 STACK="${STACK:-interview-copilot}"
 REGION="${REGION:-us-east-2}"
 
-PARAMS="$(mktemp)"
+PARAMS="$(mktemp --suffix=.yaml)"
 trap 'rm -f "$PARAMS"' EXIT
 printf 'CorsAllowedOrigin: "%s"\n' "${1:-}" > "$PARAMS"
 

@@ -1,6 +1,8 @@
 """Configuración de la aplicación, leída de variables de entorno."""
+import os
 from functools import lru_cache
 
+from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -33,6 +35,8 @@ class Settings(BaseSettings):
     # Tamaño máximo de la transcripción que se envía a la evaluación (RF3.4)
     max_transcript_chars: int = 24000
     log_level: str = "INFO"
+    # Logs en JSON. Por defecto solo dentro de Lambda; LOG_JSON=true/false lo fuerza.
+    log_json: bool = Field(default_factory=lambda: "AWS_LAMBDA_FUNCTION_NAME" in os.environ)
     # Solo para desarrollo local: permite operar sin identidad de Cognito usando
     # un usuario fijo. NO se define en la plantilla SAM, así que en AWS queda en False.
     allow_dev_identity: bool = False
