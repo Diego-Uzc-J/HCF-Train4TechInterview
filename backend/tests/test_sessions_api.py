@@ -101,7 +101,10 @@ def test_fallo_de_bedrock_da_502_generico_y_no_guarda_nada(client, llm, table):
 
     assert response.status_code == 502
     assert "sensible" not in response.text
-    assert stored_items(table, "dev-user") == []
+    items = stored_items(table, "dev-user")
+    assert [i for i in items if i["SK"].startswith("SESSION#")] == []  # no se guardó la sesión
+    # El intento sí cuenta para el límite horario, para acotar el gasto (RS4).
+    assert [i["SK"][:5] for i in items] == ["RATE#"]
 
 
 def test_sin_identidad_da_403_y_no_llama_a_bedrock(repo, llm):

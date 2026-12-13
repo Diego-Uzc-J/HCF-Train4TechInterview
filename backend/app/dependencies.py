@@ -7,8 +7,10 @@ from app.config import Settings, get_settings
 from app.guardrails.bedrock_guardrail import BedrockGuardrail, get_bedrock_guardrail
 from app.guardrails.request_guard import RequestGuard
 from app.repositories.dynamodb import get_table
+from app.repositories.rate_repo import RateLimiter
 from app.repositories.security_repo import SecurityRepository
 from app.repositories.sessions_repo import SessionRepository
+from app.services.metered_llm import MeteredLLM
 from app.services.bedrock_client import (
     BedrockClient,
     get_bedrock_client,
@@ -36,6 +38,10 @@ def get_identity(
     identity = (event.get("requestContext") or {}).get("identity") or {}
 
     user_id = identity.get("cognitoIdentityId")
+    # El Identity Pool no admite identidades anónimas; esto es una segunda barrera.
+    auth_type = identity.get("cognitoAuthenticationType")
+    if user_id and auth_type not in (None, "authenticated"):
+        raise HTTPException(status_code=403, detail="Acceso denegado")
     if user_id:
         return RequestIdentity(
             user_id=user_id,
@@ -97,3 +103,27 @@ def get_request_guard(
 def require_not_blocked(guard: RequestGuard = Depends(get_request_guard)) -> None:
     """Dependencia de todas las rutas de sesiones: un usuario bloqueado recibe 403 (RS3.4)."""
     guard.ensure_not_blocked()
+
+
+def get_rate_limiter(settings: Settings = Depends(get_settings)) -> RateLimiter:
+    return RateLimiter(
+        get_table(),
+        max_sessions=settings.rate_max_sessions_per_hour,
+        max_model_calls=settings.rate_max_model_calls_per_hour,
+    )
+
+
+def get_metered_llm(
+    identity: RequestIdentity = Depends(get_identity),
+    inner: BedrockClient = Depends(get_llm),
+    limiter: RateLimiter = Depends(get_rate_limiter),
+) -> MeteredLLM:
+    return MeteredLLM(inner, limiter, identity.user_id)
+
+
+def get_metered_evaluation_llm(
+    identity: RequestIdentity = Depends(get_identity),
+    inner: BedrockClient = Depends(get_evaluation_llm),
+    limiter: RateLimiter = Depends(get_rate_limiter),
+) -> MeteredLLM:
+    return MeteredLLM(inner, limiter, identity.user_id)

@@ -6,8 +6,10 @@ from fastapi.responses import JSONResponse
 from mangum import Mangum
 
 from app.config import get_settings
+from app.cors import add_cors
 from app.guardrails.request_guard import InputBlocked, UserBlocked
 from app.repositories.errors import InvalidTransition, SessionNotFound
+from app.repositories.rate_repo import RateLimitExceeded
 from app.routers import health, sessions
 from app.services.bedrock_client import BedrockError
 
@@ -15,6 +17,7 @@ settings = get_settings()
 logging.getLogger().setLevel(settings.log_level)
 
 app = FastAPI(title="Copiloto de Entrevistas Técnicas", version="0.1.0")
+add_cors(app, settings.cors_allow_origins)
 app.include_router(health.router)
 app.include_router(sessions.router)
 
@@ -46,6 +49,16 @@ async def user_blocked_handler(request: Request, exc: UserBlocked):
     return JSONResponse(
         status_code=403,
         content={"detail": "Acceso temporalmente restringido. Inténtalo más tarde."},
+        headers={"Retry-After": str(exc.retry_after)},
+    )
+
+
+@app.exception_handler(RateLimitExceeded)
+async def rate_limit_handler(request: Request, exc: RateLimitExceeded):
+    # No revela cuál de los límites se alcanzó.
+    return JSONResponse(
+        status_code=429,
+        content={"detail": "Has alcanzado el límite de uso. Inténtalo más tarde."},
         headers={"Retry-After": str(exc.retry_after)},
     )
 

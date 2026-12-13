@@ -57,8 +57,9 @@ def default_guardrails(request):
 
     Las pruebas que necesitan otro comportamiento sustituyen estas dependencias.
     """
-    from app.dependencies import get_guardrail, get_security_repository
+    from app.dependencies import get_guardrail, get_rate_limiter, get_security_repository
     from app.main import app
+    from app.repositories.rate_repo import RateLimiter
     from app.repositories.security_repo import SecurityRepository
     from tests.helpers import FakeGuardrail
 
@@ -66,6 +67,8 @@ def default_guardrails(request):
     if "table" in request.fixturenames:
         table = request.getfixturevalue("table")
         app.dependency_overrides[get_security_repository] = lambda: SecurityRepository(table)
+        app.dependency_overrides[get_rate_limiter] = lambda: RateLimiter(table)
     yield
     app.dependency_overrides.pop(get_guardrail, None)
     app.dependency_overrides.pop(get_security_repository, None)
+    app.dependency_overrides.pop(get_rate_limiter, None)

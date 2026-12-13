@@ -6,9 +6,10 @@ from pydantic import BaseModel
 from app.config import Settings, get_settings
 from app.dependencies import (
     RequestIdentity,
-    get_evaluation_llm,
     get_identity,
-    get_llm,
+    get_metered_evaluation_llm,
+    get_metered_llm,
+    get_rate_limiter,
     get_repository,
     get_request_guard,
     require_not_blocked,
@@ -18,9 +19,10 @@ from app.models.domain import AnswerRequest, Evaluation, SessionConfig
 from app.models.enums import SessionStatus
 from app.models.responses import SessionDetailResponse, SessionList, SessionSummary, TurnView
 from app.repositories.errors import SessionNotFound
+from app.repositories.rate_repo import SESSIONS, RateLimiter
 from app.repositories.sessions_repo import SessionRepository
 from app.services import interview
-from app.services.bedrock_client import BedrockClient
+from app.services.metered_llm import MeteredLLM
 
 # Un usuario bloqueado recibe 403 en todas las rutas de sesiones (RS3.4).
 router = APIRouter(
@@ -66,9 +68,13 @@ def create_session(
     config: SessionConfig,
     identity: RequestIdentity = Depends(get_identity),
     repo: SessionRepository = Depends(get_repository),
-    llm: BedrockClient = Depends(get_llm),
+    llm: MeteredLLM = Depends(get_metered_llm),
     guard: RequestGuard = Depends(get_request_guard),
+    limiter: RateLimiter = Depends(get_rate_limiter),
 ) -> SessionCreated:
+    # Límite de sesiones por hora, antes de llamar al modelo (RS4.1). Se cuenta aunque
+    # la creación falle después, para acotar el gasto.
+    limiter.consume(identity.user_id, SESSIONS)
     session, question = interview.start_interview(
         repo,
         llm,
@@ -93,7 +99,7 @@ def answer(
     identity: RequestIdentity = Depends(get_identity),
     settings: Settings = Depends(get_settings),
     repo: SessionRepository = Depends(get_repository),
-    llm: BedrockClient = Depends(get_llm),
+    llm: MeteredLLM = Depends(get_metered_llm),
     guard: RequestGuard = Depends(get_request_guard),
 ) -> FollowUp:
     _check_answer_length(body.answer, settings)
@@ -114,8 +120,8 @@ def follow_up_answer(
     identity: RequestIdentity = Depends(get_identity),
     settings: Settings = Depends(get_settings),
     repo: SessionRepository = Depends(get_repository),
-    llm: BedrockClient = Depends(get_llm),
-    evaluation_llm: BedrockClient = Depends(get_evaluation_llm),
+    llm: MeteredLLM = Depends(get_metered_llm),
+    evaluation_llm: MeteredLLM = Depends(get_metered_evaluation_llm),
     guard: RequestGuard = Depends(get_request_guard),
 ) -> FollowUpAnswerResponse:
     _check_answer_length(body.answer, settings)

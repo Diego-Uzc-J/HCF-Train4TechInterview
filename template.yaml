@@ -1,6 +1,6 @@
 AWSTemplateFormatVersion: "2010-09-09"
 Transform: AWS::Serverless-2016-10-31
-Description: Copiloto de Entrevistas Técnicas (MVP hackathon AWS) - Tasks 1-6
+Description: Copiloto de Entrevistas Técnicas (MVP hackathon AWS) - Tasks 1-7
 
 Parameters:
   StageName:
@@ -25,6 +25,20 @@ Parameters:
     Type: String
     Default: DRAFT
     Description: Versión del guardrail que usa la aplicación. DRAFT aplica los cambios al instante.
+  CorsAllowedOrigin:
+    Type: String
+    Default: http://localhost:5173
+    Description: Origen del frontend permitido por CORS (sin barra final). En producción, el dominio de CloudFront.
+  MaxSessionsPerHour:
+    Type: Number
+    Default: 10
+    MinValue: 1
+    Description: Sesiones que un usuario puede crear por hora.
+  MaxModelCallsPerHour:
+    Type: Number
+    Default: 60
+    MinValue: 1
+    Description: Llamadas al modelo por usuario y hora. Una entrevista de 5 preguntas usa 11.
   TtlDays:
     Type: Number
     Default: 30
@@ -45,6 +59,9 @@ Globals:
         TTL_DAYS: !Ref TtlDays
         GUARDRAIL_ID: !GetAtt InterviewGuardrail.GuardrailId
         GUARDRAIL_VERSION: !Ref GuardrailVersion
+        CORS_ALLOW_ORIGINS: !Ref CorsAllowedOrigin
+        RATE_MAX_SESSIONS_PER_HOUR: !Ref MaxSessionsPerHour
+        RATE_MAX_MODEL_CALLS_PER_HOUR: !Ref MaxModelCallsPerHour
 
 Resources:
   InterviewGuardrail:
@@ -146,6 +163,93 @@ Resources:
         SSEEnabled: true
         SSEType: KMS
 
+  UserPool:
+    Type: AWS::Cognito::UserPool
+    Properties:
+      UserPoolName: !Sub ${AWS::StackName}-users
+      UsernameAttributes: [email]
+      AutoVerifiedAttributes: [email]
+      MfaConfiguration: "OFF"
+      AdminCreateUserConfig:
+        AllowAdminCreateUserOnly: false
+      Policies:
+        PasswordPolicy:
+          MinimumLength: 10
+          RequireLowercase: true
+          RequireUppercase: true
+          RequireNumbers: true
+          RequireSymbols: false
+      Schema:
+        - {Name: email, Required: true, Mutable: true}
+      AccountRecoverySetting:
+        RecoveryMechanisms:
+          - {Name: verified_email, Priority: 1}
+  UserPoolClient:
+    Type: AWS::Cognito::UserPoolClient
+    Properties:
+      ClientName: !Sub ${AWS::StackName}-web
+      UserPoolId: !Ref UserPool
+      GenerateSecret: false
+      # SRP y renovación de token para el frontend. El flujo de administrador solo lo
+      # puede usar quien tenga credenciales de IAM (scripts de prueba y despliegue).
+      ExplicitAuthFlows:
+        - ALLOW_USER_SRP_AUTH
+        - ALLOW_REFRESH_TOKEN_AUTH
+        - ALLOW_ADMIN_USER_PASSWORD_AUTH
+      PreventUserExistenceErrors: ENABLED
+      EnableTokenRevocation: true
+      AccessTokenValidity: 60
+      IdTokenValidity: 60
+      RefreshTokenValidity: 30
+      TokenValidityUnits:
+        AccessToken: minutes
+        IdToken: minutes
+        RefreshToken: days
+  IdentityPool:
+    Type: AWS::Cognito::IdentityPool
+    Properties:
+      IdentityPoolName: !Sub "${AWS::StackName} identities"
+      # Sin identidades anónimas: toda petición debe venir de un usuario autenticado (RS1.2).
+      AllowUnauthenticatedIdentities: false
+      CognitoIdentityProviders:
+        - ClientId: !Ref UserPoolClient
+          ProviderName: !GetAtt UserPool.ProviderName
+          ServerSideTokenCheck: true
+  AuthenticatedRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Federated: cognito-identity.amazonaws.com
+            Action: sts:AssumeRoleWithWebIdentity
+            Condition:
+              StringEquals:
+                "cognito-identity.amazonaws.com:aud": !Ref IdentityPool
+              ForAnyValue:StringLike:
+                "cognito-identity.amazonaws.com:amr": authenticated
+      Policies:
+        - PolicyName: InvokeInterviewApi
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              # Solo las rutas de sesiones (RS1.3). /health es público y no está aquí.
+              - Effect: Allow
+                Action: execute-api:Invoke
+                Resource:
+                  - !Sub arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${Api}/${StageName}/POST/sessions
+                  - !Sub arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${Api}/${StageName}/GET/sessions
+                  - !Sub arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${Api}/${StageName}/GET/sessions/*
+                  - !Sub arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${Api}/${StageName}/POST/sessions/*/answer
+                  - !Sub arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${Api}/${StageName}/POST/sessions/*/follow-up-answer
+  IdentityPoolRoles:
+    Type: AWS::Cognito::IdentityPoolRoleAttachment
+    Properties:
+      IdentityPoolId: !Ref IdentityPool
+      Roles:
+        authenticated: !GetAtt AuthenticatedRole.Arn
   ApiFunctionLogGroup:
     Type: AWS::Logs::LogGroup
     Properties:
@@ -156,13 +260,35 @@ Resources:
     Type: AWS::Serverless::Api
     Properties:
       StageName: !Ref StageName
-      # Task 7: autorización AWS_IAM, CORS y throttling.
+      # Todas las rutas exigen firma SigV4 de un usuario autenticado (RS1.1). Sin firma,
+      # API Gateway responde 403 sin llegar a la Lambda. Solo /health es público.
+      Auth:
+        DefaultAuthorizer: AWS_IAM
+        InvokeRole: NONE
+        AddDefaultAuthorizerToCorsPreflight: false
+      # Respuestas a los preflight (OPTIONS). Las respuestas reales las firma la Lambda.
+      Cors:
+        AllowOrigin: !Sub "'${CorsAllowedOrigin}'"
+        AllowMethods: "'GET,POST,OPTIONS'"
+        AllowHeaders: "'Authorization,Content-Type,X-Amz-Date,X-Amz-Security-Token,X-Amz-Content-Sha256,X-Amz-User-Agent'"
+        MaxAge: "'600'"
+      # Los errores que genera API Gateway (403 sin firma, 429 de throttling) también
+      # necesitan CORS para que el navegador pueda leerlos.
+      GatewayResponses:
+        DEFAULT_4XX:
+          ResponseParameters:
+            Headers:
+              Access-Control-Allow-Origin: !Sub "'${CorsAllowedOrigin}'"
+        DEFAULT_5XX:
+          ResponseParameters:
+            Headers:
+              Access-Control-Allow-Origin: !Sub "'${CorsAllowedOrigin}'"
+      # Throttling del stage (RS4.3).
       MethodSettings:
         - ResourcePath: "/*"
           HttpMethod: "*"
           ThrottlingBurstLimit: 20
           ThrottlingRateLimit: 10
-
   ApiFunction:
     Type: AWS::Serverless::Function
     DependsOn: ApiFunctionLogGroup
@@ -204,6 +330,14 @@ Resources:
                 # El profile "us." enruta a varias regiones, por eso el comodín de región.
                 - !Sub arn:${AWS::Partition}:bedrock:*::foundation-model/${BedrockFoundationModelId}
       Events:
+        Health:
+          Type: Api
+          Properties:
+            RestApiId: !Ref Api
+            Path: /health
+            Method: GET
+            Auth:
+              Authorizer: NONE
         Root:
           Type: Api
           Properties:
@@ -221,3 +355,11 @@ Outputs:
     Value: !Ref InterviewTable
   GuardrailId:
     Value: !GetAtt InterviewGuardrail.GuardrailId
+  UserPoolId:
+    Value: !Ref UserPool
+  UserPoolClientId:
+    Value: !Ref UserPoolClient
+  IdentityPoolId:
+    Value: !Ref IdentityPool
+  AwsRegion:
+    Value: !Ref AWS::Region

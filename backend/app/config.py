@@ -19,6 +19,11 @@ class Settings(BaseSettings):
     block_attempt_window_seconds: int = 86400
     # Caracteres de la entrada que se guardan en el evento de seguridad (RS3.2)
     security_summary_chars: int = 200
+    # Límites de uso por usuario y por hora (RS4)
+    rate_max_sessions_per_hour: int = 10
+    rate_max_model_calls_per_hour: int = 60
+    # Orígenes permitidos por CORS, separados por comas (el del frontend). Vacío = sin CORS.
+    cors_allow_origins: str = ""
     # Tabla DynamoDB (se crea en la Task 2)
     table_name: str = ""
     # Retención de ítems con IP, en días
