@@ -10,7 +10,10 @@ from app.dependencies import (
     get_identity,
     get_llm,
     get_repository,
+    get_request_guard,
+    require_not_blocked,
 )
+from app.guardrails.request_guard import RequestGuard
 from app.models.domain import AnswerRequest, Evaluation, SessionConfig
 from app.models.enums import SessionStatus
 from app.models.responses import SessionDetailResponse, SessionList, SessionSummary, TurnView
@@ -19,7 +22,10 @@ from app.repositories.sessions_repo import SessionRepository
 from app.services import interview
 from app.services.bedrock_client import BedrockClient
 
-router = APIRouter(prefix="/sessions", tags=["sessions"])
+# Un usuario bloqueado recibe 403 en todas las rutas de sesiones (RS3.4).
+router = APIRouter(
+    prefix="/sessions", tags=["sessions"], dependencies=[Depends(require_not_blocked)]
+)
 
 # Los identificadores de sesión son uuid4 en hexadecimal.
 SessionId = Annotated[str, Path(pattern=r"^[0-9a-f]{32}$")]
@@ -61,10 +67,12 @@ def create_session(
     identity: RequestIdentity = Depends(get_identity),
     repo: SessionRepository = Depends(get_repository),
     llm: BedrockClient = Depends(get_llm),
+    guard: RequestGuard = Depends(get_request_guard),
 ) -> SessionCreated:
     session, question = interview.start_interview(
         repo,
         llm,
+        guard,
         user_id=identity.user_id,
         config=config,
         source_ip=identity.source_ip,
@@ -86,10 +94,11 @@ def answer(
     settings: Settings = Depends(get_settings),
     repo: SessionRepository = Depends(get_repository),
     llm: BedrockClient = Depends(get_llm),
+    guard: RequestGuard = Depends(get_request_guard),
 ) -> FollowUp:
     _check_answer_length(body.answer, settings)
     follow_up = interview.answer_question(
-        repo, llm, identity.user_id, session_id, body.answer
+        repo, llm, guard, identity.user_id, session_id, body.answer
     )
     return FollowUp(follow_up=follow_up)
 
@@ -107,10 +116,11 @@ def follow_up_answer(
     repo: SessionRepository = Depends(get_repository),
     llm: BedrockClient = Depends(get_llm),
     evaluation_llm: BedrockClient = Depends(get_evaluation_llm),
+    guard: RequestGuard = Depends(get_request_guard),
 ) -> FollowUpAnswerResponse:
     _check_answer_length(body.answer, settings)
     result = interview.answer_followup(
-        repo, llm, evaluation_llm, settings, identity.user_id, session_id, body.answer
+        repo, llm, evaluation_llm, guard, settings, identity.user_id, session_id, body.answer
     )
     return FollowUpAnswerResponse(
         status=result.status,

@@ -6,6 +6,7 @@ from fastapi.responses import JSONResponse
 from mangum import Mangum
 
 from app.config import get_settings
+from app.guardrails.request_guard import InputBlocked, UserBlocked
 from app.repositories.errors import InvalidTransition, SessionNotFound
 from app.routers import health, sessions
 from app.services.bedrock_client import BedrockError
@@ -28,6 +29,24 @@ async def session_not_found_handler(request: Request, exc: SessionNotFound):
 async def invalid_transition_handler(request: Request, exc: InvalidTransition):
     return JSONResponse(
         status_code=409, content={"detail": "La sesión no admite esta operación en su estado actual"}
+    )
+
+
+@app.exception_handler(InputBlocked)
+async def input_blocked_handler(request: Request, exc: InputBlocked):
+    # Genérico: no revela categorías ni reglas del guardrail (RS3.1).
+    return JSONResponse(
+        status_code=400,
+        content={"detail": "No se puede procesar ese mensaje. Responde la pregunta de la entrevista técnica."},
+    )
+
+
+@app.exception_handler(UserBlocked)
+async def user_blocked_handler(request: Request, exc: UserBlocked):
+    return JSONResponse(
+        status_code=403,
+        content={"detail": "Acceso temporalmente restringido. Inténtalo más tarde."},
+        headers={"Retry-After": str(exc.retry_after)},
     )
 
 

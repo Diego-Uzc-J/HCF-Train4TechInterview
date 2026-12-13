@@ -3,6 +3,8 @@ import logging
 from dataclasses import dataclass
 
 from app.config import Settings
+from app.guardrails.bedrock_guardrail import GuardrailVerdict
+from app.guardrails.request_guard import RequestGuard
 from app.models.domain import Evaluation, Session, SessionConfig, SessionDetail, Turn
 from app.models.enums import SessionStatus, TurnType
 from app.prompts import evaluation as evaluation_prompt
@@ -58,7 +60,12 @@ def _clean(response: ModelResponse) -> str:
 
 
 def _model_turn(
-    turn_type: TurnType, text: str, prompt: str, prompt_version: str, response: ModelResponse
+    turn_type: TurnType,
+    text: str,
+    prompt: str,
+    prompt_version: str,
+    response: ModelResponse,
+    guardrail: GuardrailVerdict,
 ) -> Turn:
     return Turn(
         type=turn_type,
@@ -69,12 +76,14 @@ def _model_turn(
         input_tokens=response.input_tokens,
         output_tokens=response.output_tokens,
         latency_ms=response.latency_ms,
+        guardrail_result=guardrail.as_record(),
     )
 
 
 def start_interview(
     repo: SessionRepository,
     llm: BedrockClient,
+    guard: RequestGuard,
     user_id: str,
     config: SessionConfig,
     source_ip: str | None,
@@ -84,9 +93,10 @@ def start_interview(
     user_prompt = question.build_user_prompt(config)
     response = llm.generate(question.SYSTEM_PROMPT, user_prompt)
     text = _clean(response)
+    output_verdict = guard.check_output(text)
 
     turn = _model_turn(
-        TurnType.QUESTION, text, user_prompt, question.PROMPT_VERSION, response
+        TurnType.QUESTION, text, user_prompt, question.PROMPT_VERSION, response, output_verdict
     )
     session = repo.create_session(
         user_id, config, turn, source_ip=source_ip, user_agent=user_agent
@@ -105,6 +115,7 @@ def start_interview(
 def answer_question(
     repo: SessionRepository,
     llm: BedrockClient,
+    guard: RequestGuard,
     user_id: str,
     session_id: str,
     answer: str,
@@ -122,18 +133,22 @@ def answer_question(
         t for t in detail.turns if t.type is TurnType.QUESTION and t.question_index == round_
     )
 
+    # Guardrail de entrada antes de cualquier llamada al modelo (RS2.2, RS2.3).
+    input_verdict = guard.check_input(answer, session_id)
+
     user_prompt = followup.build_user_prompt(_config_of(session), question_turn.text, answer)
-    # Punto de inserción del guardrail de entrada (Task 6): validar `answer`
-    # antes de esta llamada.
     response = llm.generate(followup.SYSTEM_PROMPT, user_prompt, max_tokens=300)
     text = _clean(response)
+    output_verdict = guard.check_output(text, session_id)
 
     repo.record_followup(
         user_id,
         session_id,
-        answer=Turn(type=TurnType.ANSWER, text=answer),
+        answer=Turn(
+            type=TurnType.ANSWER, text=answer, guardrail_result=input_verdict.as_record()
+        ),
         follow_up=_model_turn(
-            TurnType.FOLLOW_UP, text, user_prompt, followup.PROMPT_VERSION, response
+            TurnType.FOLLOW_UP, text, user_prompt, followup.PROMPT_VERSION, response, output_verdict
         ),
         question_index=round_,
     )
@@ -145,6 +160,7 @@ def answer_followup(
     repo: SessionRepository,
     llm: BedrockClient,
     evaluation_llm: BedrockClient,
+    guard: RequestGuard,
     settings: Settings,
     user_id: str,
     session_id: str,
@@ -160,24 +176,35 @@ def answer_followup(
     round_ = session.current_question
     total = session.num_questions
 
+    # Guardrail de entrada antes de cualquier llamada al modelo (RS2.2, RS2.3). La
+    # respuesta se guarda y llega a la evaluación, así que se valida en todas las rondas.
+    input_verdict = guard.check_input(answer, session_id)
+    final_answer = Turn(
+        type=TurnType.FOLLOWUP_ANSWER, text=answer, guardrail_result=input_verdict.as_record()
+    )
+
     if round_ >= total:
-        return _complete(repo, evaluation_llm, settings, detail, user_id, answer)
+        return _complete(repo, evaluation_llm, guard, settings, detail, user_id, final_answer)
 
     previous = [t.text for t in detail.turns if t.type is TurnType.QUESTION]
     user_prompt = question.build_next_question_prompt(
         _config_of(session), previous, question_number=round_ + 1, total_questions=total
     )
-    # Punto de inserción del guardrail de entrada (Task 6): validar `answer`
-    # antes de esta llamada.
     response = llm.generate(question.NEXT_SYSTEM_PROMPT, user_prompt)
     text = _clean(response)
+    output_verdict = guard.check_output(text, session_id)
 
     repo.advance_to_next_question(
         user_id,
         session_id,
-        followup_answer=Turn(type=TurnType.FOLLOWUP_ANSWER, text=answer),
+        followup_answer=final_answer,
         next_question=_model_turn(
-            TurnType.QUESTION, text, user_prompt, question.NEXT_PROMPT_VERSION, response
+            TurnType.QUESTION,
+            text,
+            user_prompt,
+            question.NEXT_PROMPT_VERSION,
+            response,
+            output_verdict,
         ),
         question_index=round_,
     )
@@ -193,15 +220,15 @@ def answer_followup(
 def _complete(
     repo: SessionRepository,
     evaluation_llm: BedrockClient,
+    guard: RequestGuard,
     settings: Settings,
     detail: SessionDetail,
     user_id: str,
-    answer: str,
+    final_answer: Turn,
 ) -> FollowUpResult:
     """Última ronda: evalúa la entrevista completa y cierra la sesión (RF2.3, RF3)."""
     session = detail.session
     round_ = session.current_question
-    final_answer = Turn(type=TurnType.FOLLOWUP_ANSWER, text=answer)
 
     transcript = evaluation_prompt.build_transcript(
         [*detail.turns, final_answer.model_copy(update={"question_index": round_})],
@@ -210,9 +237,8 @@ def _complete(
     user_prompt = evaluation_prompt.build_user_prompt(
         _config_of(session), transcript, session.num_questions
     )
-    # Punto de inserción del guardrail de entrada (Task 6): validar `answer`
-    # antes de esta llamada.
     generated = generate_evaluation(evaluation_llm, evaluation_prompt.SYSTEM_PROMPT, user_prompt)
+    guard.check_output(_evaluation_text(generated.evaluation), session.session_id)
 
     repo.complete_session(
         user_id,
@@ -234,6 +260,18 @@ def _complete(
         meta.output_tokens,
     )
     return FollowUpResult(status=SessionStatus.COMPLETED, evaluation=generated.evaluation)
+
+
+def _evaluation_text(evaluation: Evaluation) -> str:
+    """Texto de la evaluación que se pasa por el guardrail de salida."""
+    parts = [
+        evaluation.claridad.feedback,
+        evaluation.complejidad.feedback,
+        evaluation.casos_borde.feedback,
+        evaluation.comunicacion.feedback,
+        evaluation.resumen,
+    ]
+    return "\n".join(parts)
 
 
 def _log_model_call(event: str, session_id: str, round_: int, response: ModelResponse) -> None:

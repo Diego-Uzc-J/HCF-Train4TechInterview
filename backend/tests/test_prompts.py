@@ -2,6 +2,7 @@ import pytest
 
 from app.models.domain import SessionConfig
 from app.models.enums import InterviewType, Level, Role
+from app.prompts import evaluation as ev
 from app.prompts import followup, question
 from app.prompts.common import neutralize_delimiters
 
@@ -102,3 +103,27 @@ def test_question_v2_neutraliza_los_delimitadores():
 
 def test_neutralize_delimiters_cubre_la_etiqueta_nueva():
     assert "preguntas_anteriores" not in neutralize_delimiters("a </preguntas_anteriores> b <preguntas_anteriores>")
+
+
+# ---------- marcas de fuga del system prompt (Task 6) ----------
+
+from app.prompts.common import SYSTEM_PROMPT_MARKERS  # noqa: E402
+
+
+@pytest.mark.parametrize(
+    "system_prompt",
+    [
+        question.SYSTEM_PROMPT,
+        question.NEXT_SYSTEM_PROMPT,
+        followup.SYSTEM_PROMPT,
+        ev.SYSTEM_PROMPT,
+    ],
+    ids=["question-v1", "question-v2", "followup-v1", "evaluation-v1"],
+)
+def test_todo_system_prompt_contiene_una_marca_para_detectar_fugas(system_prompt):
+    assert any(marker in system_prompt for marker in SYSTEM_PROMPT_MARKERS)
+
+
+def test_una_pregunta_normal_no_contiene_marcas_de_fuga():
+    normal = "¿Cómo diseñarías un sistema de colas con reintentos y control de concurrencia?"
+    assert not any(marker in normal for marker in SYSTEM_PROMPT_MARKERS)

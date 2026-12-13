@@ -9,9 +9,16 @@ class Settings(BaseSettings):
 
     # Modelo de Bedrock (Nova Lite por defecto, vía inference profile "us.")
     bedrock_model_id: str = "us.amazon.nova-lite-v1:0"
-    # Guardrail de Bedrock (se crea en la Task 6)
+    # Guardrail de Bedrock (lo crea la plantilla SAM)
     guardrail_id: str = ""
     guardrail_version: str = "DRAFT"
+    # Bloqueo temporal tras intentos de inyección (RS3.3): N intentos dentro de la
+    # ventana bloquean al usuario durante `block_duration_seconds`.
+    block_max_attempts: int = 3
+    block_duration_seconds: int = 3600
+    block_attempt_window_seconds: int = 86400
+    # Caracteres de la entrada que se guardan en el evento de seguridad (RS3.2)
+    security_summary_chars: int = 200
     # Tabla DynamoDB (se crea en la Task 2)
     table_name: str = ""
     # Retención de ítems con IP, en días

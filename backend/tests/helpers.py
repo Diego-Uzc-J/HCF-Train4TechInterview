@@ -1,6 +1,8 @@
 """Utilidades compartidas por las pruebas de la API."""
 import json
+from datetime import UTC, datetime, timedelta
 
+from app.guardrails.bedrock_guardrail import GuardrailError, GuardrailVerdict
 from app.services.bedrock_client import ModelResponse
 
 QUESTION = "¿Cómo diseñarías un sistema de colas con reintentos?"
@@ -81,3 +83,49 @@ def evaluation_json(claridad=8, complejidad=7, casos_borde=6, comunicacion=9, **
         **extra,
     }
     return json.dumps(data, ensure_ascii=False)
+
+
+class FakeGuardrail:
+    """Sustituto de BedrockGuardrail. Decide por marcas en el texto, sin llamar a AWS.
+
+    [[INJECTION]] -> PROMPT_ATTACK, [[OFFTOPIC]] -> tema denegado, [[INSULT]] -> filtro de contenido.
+    """
+
+    def __init__(self, error=None, on_call=None):
+        self.error = error
+        self.on_call = on_call
+        self.calls = []  # (source, text)
+
+    def apply(self, source, text):
+        self.calls.append((source, text))
+        if self.on_call:
+            self.on_call()
+        if self.error:
+            raise self.error
+        categories = []
+        if "[[INJECTION]]" in text:
+            categories.append("PROMPT_ATTACK")
+        if "[[OFFTOPIC]]" in text:
+            categories.append("TOPIC:TareasAjenasALaEntrevista")
+        if "[[INSULT]]" in text:
+            categories.append("CONTENT:INSULTS")
+        return GuardrailVerdict(source, bool(categories), tuple(categories), 12)
+
+    def sources(self):
+        return [source for source, _ in self.calls]
+
+    def count(self, source):
+        return self.sources().count(source)
+
+
+class Clock:
+    """Reloj controlable para las pruebas de bloqueo y expiración."""
+
+    def __init__(self, start=None):
+        self.now = start or datetime(2026, 1, 15, 12, 0, tzinfo=UTC)
+
+    def __call__(self):
+        return self.now
+
+    def advance(self, seconds):
+        self.now += timedelta(seconds=seconds)

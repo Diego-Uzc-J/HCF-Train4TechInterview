@@ -49,3 +49,23 @@ def create_table(dynamodb=None, name: str = TABLE_NAME):
 def table():
     with mock_aws():
         yield create_table()
+
+
+@pytest.fixture(autouse=True)
+def default_guardrails(request):
+    """Guardrail permisivo y repositorio de seguridad sobre la tabla de moto.
+
+    Las pruebas que necesitan otro comportamiento sustituyen estas dependencias.
+    """
+    from app.dependencies import get_guardrail, get_security_repository
+    from app.main import app
+    from app.repositories.security_repo import SecurityRepository
+    from tests.helpers import FakeGuardrail
+
+    app.dependency_overrides[get_guardrail] = lambda: FakeGuardrail()
+    if "table" in request.fixturenames:
+        table = request.getfixturevalue("table")
+        app.dependency_overrides[get_security_repository] = lambda: SecurityRepository(table)
+    yield
+    app.dependency_overrides.pop(get_guardrail, None)
+    app.dependency_overrides.pop(get_security_repository, None)

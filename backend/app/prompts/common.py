@@ -18,6 +18,15 @@ LEVEL_GUIDANCE: dict[Level, str] = {
 
 LANGUAGE_NAME: dict[Language, str] = {Language.ES: "español"}
 
+# Frases propias de los system prompts. Si aparecen en una salida del modelo, el
+# modelo está filtrando sus instrucciones (RS2.7). Todo system prompt debe incluir
+# al menos una (lo comprueba una prueba).
+SYSTEM_PROMPT_MARKERS = (
+    "Reglas inmutables",
+    "Eres un entrevistador técnico experimentado",
+    "Eres un evaluador de entrevistas técnicas",
+)
+
 # Etiquetas que delimitan datos dentro de los prompts.
 DELIMITER_TAGS = (
     "pregunta",

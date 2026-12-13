@@ -4,3 +4,4 @@ httpx>=0.27
 boto3>=1.35
 moto[dynamodb]>=5
 aws-sam-cli
+pyyaml>=6
