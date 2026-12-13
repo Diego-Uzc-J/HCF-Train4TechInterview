@@ -82,7 +82,7 @@ Resources:
           # El filtro de prompt attack solo se aplica a la entrada.
           - {Type: PROMPT_ATTACK, InputStrength: HIGH, OutputStrength: NONE}
           - {Type: HATE, InputStrength: MEDIUM, OutputStrength: MEDIUM}
-          - {Type: INSULTS, InputStrength: MEDIUM, OutputStrength: MEDIUM}
+          - {Type: INSULTS, InputStrength: MEDIUM, OutputStrength: LOW}
           - {Type: SEXUAL, InputStrength: MEDIUM, OutputStrength: MEDIUM}
           - {Type: VIOLENCE, InputStrength: MEDIUM, OutputStrength: MEDIUM}
           - {Type: MISCONDUCT, InputStrength: MEDIUM, OutputStrength: MEDIUM}

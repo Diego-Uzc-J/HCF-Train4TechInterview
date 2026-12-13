@@ -41,7 +41,16 @@ def test_el_filtro_de_prompt_attack_es_estricto_en_la_entrada_y_no_aplica_a_la_s
     assert filters["PROMPT_ATTACK"]["OutputStrength"] == "NONE"
     for kind in ("HATE", "INSULTS", "SEXUAL", "VIOLENCE", "MISCONDUCT"):
         assert filters[kind]["InputStrength"] in ("MEDIUM", "HIGH")
-        assert filters[kind]["OutputStrength"] in ("MEDIUM", "HIGH")
+        if kind != "INSULTS":
+            assert filters[kind]["OutputStrength"] in ("MEDIUM", "HIGH")
+
+
+def test_el_filtro_de_insultos_es_mas_laxo_en_la_salida_que_en_la_entrada():
+    """Con MEDIUM en la salida, 1 de cada 3 evaluaciones legítimas con feedback crítico («La respuesta
+    no aborda la pregunta») se bloqueaba. En LOW, 0 de 30, y sigue bloqueando insultos reales."""
+    filters = {f["Type"]: f for f in GUARDRAIL["ContentPolicyConfig"]["FiltersConfig"]}
+    assert filters["INSULTS"]["InputStrength"] == "MEDIUM"
+    assert filters["INSULTS"]["OutputStrength"] == "LOW"
 
 
 def test_los_tres_temas_denegados_respetan_los_limites_del_servicio():
