@@ -17,6 +17,9 @@ class Settings(BaseSettings):
     # Retención de ítems con IP, en días
     ttl_days: int = 30
     log_level: str = "INFO"
+    # Solo para desarrollo local: permite operar sin identidad de Cognito usando
+    # un usuario fijo. NO se define en la plantilla SAM, así que en AWS queda en False.
+    allow_dev_identity: bool = False
 
 
 @lru_cache

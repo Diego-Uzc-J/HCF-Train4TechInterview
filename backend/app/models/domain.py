@@ -53,6 +53,7 @@ class Turn(BaseModel):
     type: TurnType
     text: NonEmptyText
     prompt: str | None = None
+    prompt_version: str | None = None
     model_id: str | None = None
     input_tokens: int | None = Field(default=None, ge=0)
     output_tokens: int | None = Field(default=None, ge=0)

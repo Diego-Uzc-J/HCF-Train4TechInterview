@@ -1,6 +1,6 @@
 AWSTemplateFormatVersion: "2010-09-09"
 Transform: AWS::Serverless-2016-10-31
-Description: Copiloto de Entrevistas Técnicas (MVP hackathon AWS) - Tasks 1-2
+Description: Copiloto de Entrevistas Técnicas (MVP hackathon AWS) - Tasks 1-3
 
 Parameters:
   StageName:
@@ -10,6 +10,10 @@ Parameters:
     Type: String
     Default: us.amazon.nova-lite-v1:0
     Description: ID del modelo o inference profile de Bedrock (Nova Lite).
+  BedrockFoundationModelId:
+    Type: String
+    Default: amazon.nova-lite-v1:0
+    Description: Modelo base detrás del inference profile. Debe corresponder a BedrockModelId.
   LogLevel:
     Type: String
     Default: INFO
@@ -104,6 +108,15 @@ Resources:
               Resource:
                 - !GetAtt InterviewTable.Arn
                 - !Sub ${InterviewTable.Arn}/index/GSI1
+            - Sid: InvokeNova
+              Effect: Allow
+              Action:
+                - bedrock:InvokeModel
+              Resource:
+                # Inference profile de esta cuenta y región.
+                - !Sub arn:${AWS::Partition}:bedrock:${AWS::Region}:${AWS::AccountId}:inference-profile/${BedrockModelId}
+                # El profile "us." enruta a varias regiones, por eso el comodín de región.
+                - !Sub arn:${AWS::Partition}:bedrock:*::foundation-model/${BedrockFoundationModelId}
       Events:
         Root:
           Type: Api
