@@ -122,11 +122,13 @@ def test_sesion_completada_da_409_sin_llamar_a_bedrock(client, repo, llm):
     sid = start_session(repo)
     c = {"score": 7, "feedback": "Bien."}
     repo.record_followup(
-        USER, sid, Turn(type=TurnType.ANSWER, text="a"), Turn(type=TurnType.FOLLOW_UP, text="f")
+        USER, sid, Turn(type=TurnType.ANSWER, text="a"), Turn(type=TurnType.FOLLOW_UP, text="f"),
+        question_index=1,
     )
     repo.complete_session(
-        USER, sid, Turn(type=TurnType.FINAL_ANSWER, text="z"),
+        USER, sid, Turn(type=TurnType.FOLLOWUP_ANSWER, text="z"),
         Evaluation(claridad=c, complejidad=c, casos_borde=c, comunicacion=c, resumen="ok"),
+        question_index=1,
     )
     assert post_answer(client, sid).status_code == 409
     assert llm.calls == []
@@ -252,6 +254,7 @@ def test_carrera_entre_dos_peticiones_solo_confirma_una(client, repo, llm):
             sid,
             Turn(type=TurnType.ANSWER, text="respuesta ganadora"),
             Turn(type=TurnType.FOLLOW_UP, text="repregunta ganadora"),
+            question_index=1,
         )
 
     llm.on_call = rival_wins

@@ -19,7 +19,7 @@ LEVEL_GUIDANCE: dict[Level, str] = {
 LANGUAGE_NAME: dict[Language, str] = {Language.ES: "español"}
 
 # Etiquetas que delimitan datos dentro de los prompts.
-DELIMITER_TAGS = ("pregunta", "respuesta_candidato")
+DELIMITER_TAGS = ("pregunta", "respuesta_candidato", "preguntas_anteriores")
 _DELIMITER_RE = re.compile(
     r"<\s*/?\s*(?:" + "|".join(DELIMITER_TAGS) + r")\s*>", re.IGNORECASE
 )

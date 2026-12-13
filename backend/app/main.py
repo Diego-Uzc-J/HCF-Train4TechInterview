@@ -9,6 +9,7 @@ from app.config import get_settings
 from app.repositories.errors import InvalidTransition, SessionNotFound
 from app.routers import health, sessions
 from app.services.bedrock_client import BedrockError
+from app.services.interview import EvaluationNotAvailable
 
 settings = get_settings()
 logging.getLogger().setLevel(settings.log_level)
@@ -28,6 +29,14 @@ async def session_not_found_handler(request: Request, exc: SessionNotFound):
 async def invalid_transition_handler(request: Request, exc: InvalidTransition):
     return JSONResponse(
         status_code=409, content={"detail": "La sesión no admite esta operación en su estado actual"}
+    )
+
+
+@app.exception_handler(EvaluationNotAvailable)
+async def evaluation_not_available_handler(request: Request, exc: EvaluationNotAvailable):
+    # Temporal: la evaluación de la última ronda llega con la Task 5.
+    return JSONResponse(
+        status_code=501, content={"detail": "La evaluación final aún no está disponible"}
     )
 
 

@@ -37,20 +37,27 @@ class TurnType(StrEnum):
     QUESTION = "QUESTION"
     ANSWER = "ANSWER"
     FOLLOW_UP = "FOLLOW_UP"
-    FINAL_ANSWER = "FINAL_ANSWER"
+    FOLLOWUP_ANSWER = "FOLLOWUP_ANSWER"
 
 
-# Número fijo de turno por tipo. Con la condición "no existe" al escribir,
-# esto impide duplicar un turno aunque dos peticiones lleguen a la vez.
-TURN_NUMBER: dict[TurnType, int] = {
+# Una ronda = pregunta, respuesta, repregunta y respuesta a la repregunta.
+TURNS_PER_ROUND = 4
+TURN_STEP: dict[TurnType, int] = {
     TurnType.QUESTION: 1,
     TurnType.ANSWER: 2,
     TurnType.FOLLOW_UP: 3,
-    TurnType.FINAL_ANSWER: 4,
+    TurnType.FOLLOWUP_ANSWER: 4,
 }
 
-# Transiciones permitidas de la máquina de estados (RF6.1).
-NEXT_STATUS: dict[SessionStatus, SessionStatus] = {
-    SessionStatus.QUESTION_ASKED: SessionStatus.FOLLOWUP_ASKED,
-    SessionStatus.FOLLOWUP_ASKED: SessionStatus.COMPLETED,
-}
+# Cantidades de preguntas por entrevista que acepta el Sistema (RF1.6).
+ALLOWED_NUM_QUESTIONS = (1, 5)
+MAX_QUESTIONS = max(ALLOWED_NUM_QUESTIONS)
+
+
+def turn_number(question_index: int, turn_type: TurnType) -> int:
+    """Número de turno dentro de la sesión: (ronda - 1) * 4 + paso.
+
+    Es fijo por ronda y tipo. Con la condición "no existe" al escribir, esto
+    impide duplicar un turno aunque dos peticiones lleguen a la vez.
+    """
+    return (question_index - 1) * TURNS_PER_ROUND + TURN_STEP[turn_type]

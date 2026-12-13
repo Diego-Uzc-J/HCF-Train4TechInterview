@@ -40,13 +40,15 @@ def main(keep: bool) -> None:
         session.session_id,
         Turn(type=TurnType.ANSWER, text="Usaría un dict y una lista doblemente enlazada."),
         Turn(type=TurnType.FOLLOW_UP, text="¿Y si necesitas thread-safety?"),
+        question_index=1,
     )
     c = {"score": 8, "feedback": "Bien."}
     repo.complete_session(
         USER,
         session.session_id,
-        Turn(type=TurnType.FINAL_ANSWER, text="Un lock por operación."),
+        Turn(type=TurnType.FOLLOWUP_ANSWER, text="Un lock por operación."),
         Evaluation(claridad=c, complejidad=c, casos_borde=c, comunicacion=c, resumen="Sólido."),
+        question_index=1,
     )
 
     detail = repo.get_detail(USER, session.session_id)

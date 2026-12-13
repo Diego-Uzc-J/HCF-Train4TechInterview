@@ -2,9 +2,17 @@
 from datetime import datetime
 from typing import Annotated, Any
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints, computed_field
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    StringConstraints,
+    computed_field,
+    field_validator,
+)
 
 from app.models.enums import (
+    ALLOWED_NUM_QUESTIONS,
     InterviewType,
     Language,
     Level,
@@ -25,6 +33,17 @@ class SessionConfig(BaseModel):
     level: Level
     interview_type: InterviewType
     language: Language = Language.ES
+    # 1 es la opción rápida (RF1.5).
+    num_questions: int = 1
+
+    @field_validator("num_questions", mode="before")
+    @classmethod
+    def _check_num_questions(cls, value: object) -> int:
+        # Estricto: solo enteros JSON. Rechaza "5", 5.0 y true (que Python trata como 1).
+        if type(value) is not int or value not in ALLOWED_NUM_QUESTIONS:
+            allowed = " o ".join(str(n) for n in ALLOWED_NUM_QUESTIONS)
+            raise ValueError(f"num_questions debe ser {allowed}")
+        return value
 
 
 class AnswerRequest(BaseModel):
@@ -48,6 +67,8 @@ class Session(BaseModel):
     level: Level
     interview_type: InterviewType
     language: Language
+    num_questions: int = 1
+    current_question: int = 1
     source_ip: str | None = None
     user_agent: str | None = None
     created_at: datetime
@@ -61,6 +82,8 @@ class Turn(BaseModel):
 
     type: TurnType
     text: NonEmptyText
+    # Ronda a la que pertenece el turno (1 a 5). El repositorio la fija al guardar.
+    question_index: int = Field(default=1, ge=1, le=5)
     prompt: str | None = None
     prompt_version: str | None = None
     model_id: str | None = None

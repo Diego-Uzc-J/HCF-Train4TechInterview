@@ -46,7 +46,9 @@ def test_crear_sesion_devuelve_id_y_pregunta(client, llm):
     body = response.json()
     assert body["question"] == QUESTION
     assert body["session_id"]
-    assert set(body) == {"session_id", "question"}
+    assert body["question_number"] == 1
+    assert body["total_questions"] == 1
+    assert set(body) == {"session_id", "question", "question_number", "total_questions"}
     system, user = llm.calls[0]
     assert "entrevistador técnico" in system
     assert "Backend" in user and "Senior" in user
@@ -155,3 +157,32 @@ def test_evento_sin_cognito_identity_id_da_403(repo, llm):
         app.dependency_overrides.clear()
     assert result["statusCode"] == 403
     assert llm.calls == []
+
+
+def test_num_questions_5_se_guarda_y_se_devuelve(client, repo):
+    body = client.post("/sessions", json={**VALID_BODY, "num_questions": 5}).json()
+
+    assert (body["question_number"], body["total_questions"]) == (1, 5)
+    session = repo.get_session("dev-user", body["session_id"])
+    assert session.num_questions == 5
+    assert session.current_question == 1
+
+
+def test_num_questions_por_defecto_es_1(client, repo):
+    body = client.post("/sessions", json=VALID_BODY).json()
+    assert repo.get_session("dev-user", body["session_id"]).num_questions == 1
+
+
+@pytest.mark.parametrize("value", [0, 2, 3, 4, 6, 10, -1, "5", 5.0, True, None])
+def test_num_questions_invalido_da_422_sin_llamar_a_bedrock(client, llm, value):
+    response = client.post("/sessions", json={**VALID_BODY, "num_questions": value})
+    assert response.status_code == 422
+    assert llm.calls == []
+
+
+def test_la_pregunta_generada_pierde_las_comillas_envolventes(client, llm, repo):
+    llm.text = '"¿Qué es la idempotencia?"'
+    body = client.post("/sessions", json=VALID_BODY).json()
+    assert body["question"] == "¿Qué es la idempotencia?"
+    turn = repo.get_detail("dev-user", body["session_id"]).turns[0]
+    assert turn.text == "¿Qué es la idempotencia?"

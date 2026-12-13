@@ -4,6 +4,7 @@ Claves (ver design.md):
     PK = USER#<user_id>
     SK = SESSION#<sid>#META | SESSION#<sid>#TURN#<nn> | SESSION#<sid>#EVAL
 
+El número de turno es (ronda - 1) * 4 + paso (ver models/enums.py), hasta 20 turnos.
 Los ítems META llevan además gsi1pk/gsi1sk para listar el historial por fecha.
 Toda lectura y escritura usa el PK del usuario, así que una sesión ajena
 se comporta como inexistente.
@@ -26,8 +27,8 @@ from app.models.domain import (
     SessionDetail,
     Turn,
 )
-from app.models.enums import NEXT_STATUS, TURN_NUMBER, SessionStatus, TurnType
-from app.repositories.errors import InvalidTransition, SessionNotFound
+from app.models.enums import MAX_QUESTIONS, SessionStatus, TurnType, turn_number
+from app.repositories.errors import InvalidTransition, RepositoryError, SessionNotFound
 
 GSI_NAME = "GSI1"
 DEFAULT_LIST_LIMIT = 50
@@ -41,8 +42,8 @@ def meta_sk(session_id: str) -> str:
     return f"SESSION#{session_id}#META"
 
 
-def turn_sk(session_id: str, turn_type: TurnType) -> str:
-    return f"SESSION#{session_id}#TURN#{TURN_NUMBER[turn_type]:02d}"
+def turn_sk(session_id: str, question_index: int, turn_type: TurnType) -> str:
+    return f"SESSION#{session_id}#TURN#{turn_number(question_index, turn_type):02d}"
 
 
 def eval_sk(session_id: str) -> str:
@@ -109,7 +110,7 @@ class SessionRepository:
         self._client.transact_write_items(
             TransactItems=[
                 self._put(meta),
-                self._put(self._turn_item(user_id, session.session_id, question, now)),
+                self._put(self._turn_item(user_id, session.session_id, question, 1, now)),
             ]
         )
         return session
@@ -120,15 +121,48 @@ class SessionRepository:
         session_id: str,
         answer: Turn,
         follow_up: Turn,
+        *,
+        question_index: int,
     ) -> Session:
-        """QUESTION_ASKED -> FOLLOWUP_ASKED, guardando la respuesta y la repregunta."""
+        """QUESTION_ASKED -> FOLLOWUP_ASKED en la ronda `question_index`.
+
+        Guarda la respuesta y la repregunta de esa ronda.
+        """
         self._require_type(answer, TurnType.ANSWER)
         self._require_type(follow_up, TurnType.FOLLOW_UP)
         return self._advance(
             user_id,
             session_id,
             expected=SessionStatus.QUESTION_ASKED,
-            turns=[answer, follow_up],
+            new_status=SessionStatus.FOLLOWUP_ASKED,
+            question_index=question_index,
+            turns=[(answer, question_index), (follow_up, question_index)],
+        )
+
+    def advance_to_next_question(
+        self,
+        user_id: str,
+        session_id: str,
+        followup_answer: Turn,
+        next_question: Turn,
+        *,
+        question_index: int,
+    ) -> Session:
+        """FOLLOWUP_ASKED -> QUESTION_ASKED, pasando de la ronda k a la k + 1.
+
+        Solo vale en rondas intermedias (`question_index < num_questions`).
+        Guarda la respuesta a la repregunta (ronda k) y la nueva pregunta (ronda k + 1).
+        """
+        self._require_type(followup_answer, TurnType.FOLLOWUP_ANSWER)
+        self._require_type(next_question, TurnType.QUESTION)
+        return self._advance(
+            user_id,
+            session_id,
+            expected=SessionStatus.FOLLOWUP_ASKED,
+            new_status=SessionStatus.QUESTION_ASKED,
+            question_index=question_index,
+            turns=[(followup_answer, question_index), (next_question, question_index + 1)],
+            next_round=True,
         )
 
     def complete_session(
@@ -137,15 +171,24 @@ class SessionRepository:
         session_id: str,
         final_answer: Turn,
         evaluation: Evaluation,
+        *,
+        question_index: int,
     ) -> Session:
-        """FOLLOWUP_ASKED -> COMPLETED, guardando la respuesta final y la evaluación."""
-        self._require_type(final_answer, TurnType.FINAL_ANSWER)
+        """FOLLOWUP_ASKED -> COMPLETED en la última ronda.
+
+        Solo vale si `question_index == num_questions`. Guarda la respuesta a la
+        repregunta y la evaluación.
+        """
+        self._require_type(final_answer, TurnType.FOLLOWUP_ANSWER)
         return self._advance(
             user_id,
             session_id,
             expected=SessionStatus.FOLLOWUP_ASKED,
-            turns=[final_answer],
+            new_status=SessionStatus.COMPLETED,
+            question_index=question_index,
+            turns=[(final_answer, question_index)],
             evaluation=evaluation,
+            last_round=True,
         )
 
     # ---------- lectura ----------
@@ -193,30 +236,54 @@ class SessionRepository:
         self,
         user_id: str,
         session_id: str,
+        *,
         expected: SessionStatus,
-        turns: list[Turn],
+        new_status: SessionStatus,
+        question_index: int,
+        turns: list[tuple[Turn, int]],
         evaluation: Evaluation | None = None,
+        next_round: bool = False,
+        last_round: bool = False,
     ) -> Session:
+        """Aplica una transición de forma atómica.
+
+        La condición exige el estado esperado y la ronda actual. Si `next_round`,
+        además debe quedar una ronda después; si `last_round`, debe ser la última.
+        """
+        if not 1 <= question_index <= MAX_QUESTIONS:
+            raise ValueError(f"question_index fuera de rango: {question_index}")
         now = self._clock()
-        new_status = NEXT_STATUS[expected]
+
+        condition = "attribute_exists(PK) AND #st = :expected AND current_question = :q"
+        update = "SET #st = :new, updated_at = :now"
+        values: dict[str, Any] = {
+            ":new": new_status.value,
+            ":expected": expected.value,
+            ":q": question_index,
+            ":now": now.isoformat(),
+        }
+        if next_round:
+            condition += " AND num_questions > :q"
+            update += ", current_question = :next"
+            values[":next"] = question_index + 1
+        if last_round:
+            condition += " AND num_questions = :q"
+
         items: list[dict[str, Any]] = [
             {
                 "Update": {
                     "TableName": self._table_name,
                     "Key": {"PK": user_pk(user_id), "SK": meta_sk(session_id)},
-                    "UpdateExpression": "SET #st = :new, updated_at = :now",
-                    "ConditionExpression": "attribute_exists(PK) AND #st = :expected",
+                    "UpdateExpression": update,
+                    "ConditionExpression": condition,
                     "ExpressionAttributeNames": {"#st": "status"},
-                    "ExpressionAttributeValues": {
-                        ":new": new_status.value,
-                        ":expected": expected.value,
-                        ":now": now.isoformat(),
-                    },
+                    "ExpressionAttributeValues": values,
                 }
             }
         ]
         items += [
-            self._put(self._turn_item(user_id, session_id, t, now)) for t in turns
+            self._put(self._turn_item(user_id, session_id, turn, index, now))
+            for turn, index in turns
         ]
         if evaluation is not None:
             items.append(self._put(self._eval_item(user_id, session_id, evaluation, now)))
@@ -226,16 +293,38 @@ class SessionRepository:
         except ClientError as error:
             if not _is_cancelled(error):
                 raise
-            # Se canceló alguna condición: distinguir inexistente de estado inválido.
-            current = self.get_session(user_id, session_id)
-            if current is None:
-                raise SessionNotFound(session_id) from error
-            if current.status is not expected:
-                raise InvalidTransition(expected.value, current.status.value) from error
-            raise
+            raise self._explain_conflict(
+                user_id, session_id, expected, question_index, next_round, last_round
+            ) from error
         updated = self.get_session(user_id, session_id)
         assert updated is not None
         return updated
+
+    def _explain_conflict(
+        self,
+        user_id: str,
+        session_id: str,
+        expected: SessionStatus,
+        question_index: int,
+        next_round: bool,
+        last_round: bool,
+    ) -> Exception:
+        """Traduce una transacción cancelada al error de dominio que corresponde."""
+        current = self.get_session(user_id, session_id)
+        if current is None:
+            return SessionNotFound(session_id)
+        if current.status is not expected:
+            return InvalidTransition(expected.value, current.status.value)
+        if current.current_question != question_index:
+            return InvalidTransition(
+                f"{expected.value} (ronda {question_index})",
+                f"{current.status.value} (ronda {current.current_question})",
+            )
+        if next_round and question_index >= current.num_questions:
+            return InvalidTransition("ronda intermedia", "última ronda")
+        if last_round and question_index != current.num_questions:
+            return InvalidTransition("última ronda", "ronda intermedia")
+        return RepositoryError(f"Transacción cancelada sin causa de dominio: {session_id}")
 
     def _put(self, item: dict[str, Any]) -> dict[str, Any]:
         return {
@@ -247,13 +336,13 @@ class SessionRepository:
         }
 
     def _turn_item(
-        self, user_id: str, session_id: str, turn: Turn, now: datetime
+        self, user_id: str, session_id: str, turn: Turn, question_index: int, now: datetime
     ) -> dict[str, Any]:
-        stamped = turn.model_copy(update={"created_at": now})
+        stamped = turn.model_copy(update={"created_at": now, "question_index": question_index})
         return {
             **_to_item(stamped),
             "PK": user_pk(user_id),
-            "SK": turn_sk(session_id, turn.type),
+            "SK": turn_sk(session_id, question_index, turn.type),
             "item_type": "TURN",
             "ttl": self._ttl(now),
         }
