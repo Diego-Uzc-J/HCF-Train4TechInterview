@@ -68,3 +68,17 @@ def test_respuesta_sin_texto_es_error():
     stub.add_response("converse", converse_response(blocks=[]))
     with stub, pytest.raises(BedrockError):
         client.generate("s", "u")
+
+
+def test_el_cliente_de_evaluacion_tiene_mas_tiempo_y_no_reintenta():
+    from app.services.bedrock_client import get_bedrock_client, get_evaluation_client
+
+    normal = get_bedrock_client()._client.meta.config
+    evaluation = get_evaluation_client()._client.meta.config
+
+    assert normal.read_timeout == 12
+    assert evaluation.read_timeout == 15
+    # Intentos totales, contando el primero (botocore).
+    assert normal.retries["total_max_attempts"] == 2
+    assert evaluation.retries["total_max_attempts"] == 1
+    assert get_evaluation_client().model_id == get_bedrock_client().model_id

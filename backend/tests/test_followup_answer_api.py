@@ -4,7 +4,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.config import Settings, get_settings
-from app.dependencies import get_llm, get_repository
+from app.dependencies import get_evaluation_llm, get_llm, get_repository
 from app.main import app, handler
 from app.models.domain import Turn
 from app.models.enums import SessionStatus, TurnType
@@ -40,6 +40,7 @@ def llm():
 def install(repo, llm, **settings):
     app.dependency_overrides[get_repository] = lambda: repo
     app.dependency_overrides[get_llm] = lambda: llm
+    app.dependency_overrides[get_evaluation_llm] = lambda: llm
     app.dependency_overrides[get_settings] = lambda: Settings(
         **{"allow_dev_identity": True, **settings}
     )
@@ -155,34 +156,6 @@ def test_entrevista_de_5_rondas_hasta_la_ultima_repregunta(client, repo, llm):
     assert (session.status, session.current_question) == (SessionStatus.FOLLOWUP_ASKED, 5)
     assert len(repo.get_detail(USER, sid).turns) == 19  # 4 rondas completas + 3 turnos
     assert len(llm.calls) == 10  # 5 preguntas + 5 repreguntas
-
-
-def test_la_ultima_ronda_responde_501_sin_llamar_a_bedrock_ni_escribir(client, repo, llm):
-    sid = create(client)
-    for _ in range(4):
-        play_round(client, sid)
-    answer(client, sid)
-    calls_before = len(llm.calls)
-
-    response = follow_up_answer(client, sid)
-
-    assert response.status_code == 501
-    assert len(llm.calls) == calls_before
-    session = repo.get_session(USER, sid)
-    assert (session.status, session.current_question) == (SessionStatus.FOLLOWUP_ASKED, 5)
-    assert len(repo.get_detail(USER, sid).turns) == 19
-
-
-def test_sesion_de_1_pregunta_conserva_el_flujo_y_su_ultima_ronda(client, repo, llm):
-    sid = create(client, BODY1)
-    assert answer(client, sid).json() == {"follow_up": "Repregunta 1"}
-
-    response = follow_up_answer(client, sid)
-
-    assert response.status_code == 501
-    assert len(llm.calls) == 2  # pregunta y repregunta, sin llamada de más
-    session = repo.get_session(USER, sid)
-    assert (session.status, session.num_questions) == (SessionStatus.FOLLOWUP_ASKED, 1)
 
 
 def test_la_repregunta_de_la_ronda_3_usa_la_pregunta_3(client, llm):

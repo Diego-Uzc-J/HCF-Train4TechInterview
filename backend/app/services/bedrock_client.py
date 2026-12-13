@@ -80,12 +80,32 @@ class BedrockClient:
 def get_bedrock_client() -> BedrockClient:
     """Cliente reutilizable entre invocaciones.
 
-    Los timeouts dejan margen dentro de los 29 s de API Gateway.
+    Los timeouts dejan margen dentro de los 29 s de API Gateway: 2 intentos de
+    12 s como máximo. Se usa `total_max_attempts` porque `max_attempts` de botocore
+    cuenta solo los reintentos, sin el primer intento.
     """
     config = Config(
         connect_timeout=3,
         read_timeout=12,
-        retries={"max_attempts": 2, "mode": "standard"},
+        retries={"total_max_attempts": 2, "mode": "standard"},
+    )
+    client = boto3.client("bedrock-runtime", config=config)
+    return BedrockClient(client, get_settings().bedrock_model_id)
+
+
+@lru_cache
+def get_evaluation_client() -> BedrockClient:
+    """Cliente para la evaluación: más tiempo de lectura y sin reintentos de botocore.
+
+    La salida es más larga (hasta ~1000 tokens) y la entrada puede ser de miles de
+    tokens. Con 15 s de lectura y un solo intento (`total_max_attempts: 1`), más un
+    posible reintento por salida inválida (ver services/evaluation.py), el total
+    cabe en los 29 s de API Gateway.
+    """
+    config = Config(
+        connect_timeout=3,
+        read_timeout=15,
+        retries={"total_max_attempts": 1, "mode": "standard"},
     )
     client = boto3.client("bedrock-runtime", config=config)
     return BedrockClient(client, get_settings().bedrock_model_id)

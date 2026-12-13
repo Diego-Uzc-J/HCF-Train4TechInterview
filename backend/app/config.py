@@ -18,6 +18,8 @@ class Settings(BaseSettings):
     ttl_days: int = 30
     # Longitud máxima de las respuestas del usuario (RS2.1)
     max_answer_chars: int = 4000
+    # Tamaño máximo de la transcripción que se envía a la evaluación (RF3.4)
+    max_transcript_chars: int = 24000
     log_level: str = "INFO"
     # Solo para desarrollo local: permite operar sin identidad de Cognito usando
     # un usuario fijo. NO se define en la plantilla SAM, así que en AWS queda en False.

@@ -4,7 +4,7 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from app.models.domain import Evaluation, SessionConfig, Turn
+from app.models.domain import Evaluation, EvaluationMetadata, SessionConfig, Turn
 from app.models.enums import SessionStatus, TurnType
 from app.repositories.errors import InvalidTransition, SessionNotFound
 from app.repositories.sessions_repo import SessionRepository, user_pk
@@ -490,3 +490,30 @@ def test_ttl_en_los_20_turnos_y_la_evaluacion(repo, table):
     )["Items"]
     assert len(items) == 1 + 20 + 1  # META + 20 turnos + EVAL
     assert all("ttl" in i for i in items)
+
+
+def test_complete_session_guarda_los_metadatos_de_la_evaluacion(repo, table):
+    sid = new_session(repo).session_id
+    repo.record_followup(USER, sid, answer(), follow_up(), question_index=1)
+    metadata = EvaluationMetadata(
+        model_id="us.amazon.nova-lite-v1:0", prompt_version="evaluation-v1",
+        input_tokens=900, output_tokens=300, latency_ms=4200, attempts=2,
+    )
+
+    repo.complete_session(USER, sid, final_answer(), evaluation(), question_index=1, metadata=metadata)
+
+    item = table.get_item(Key={"PK": user_pk(USER), "SK": f"SESSION#{sid}#EVAL"})["Item"]
+    assert item["model_id"] == "us.amazon.nova-lite-v1:0"
+    assert item["prompt_version"] == "evaluation-v1"
+    assert (item["input_tokens"], item["output_tokens"], item["latency_ms"]) == (900, 300, 4200)
+    assert item["attempts"] == 2
+    # La evaluación sigue leyéndose igual con los metadatos presentes.
+    assert repo.get_detail(USER, sid).evaluation.puntaje_global == 7.5
+
+
+def test_complete_session_sin_metadatos_sigue_funcionando(repo, table):
+    sid = new_session(repo).session_id
+    repo.record_followup(USER, sid, answer(), follow_up(), question_index=1)
+    repo.complete_session(USER, sid, final_answer(), evaluation(), question_index=1)
+    item = table.get_item(Key={"PK": user_pk(USER), "SK": f"SESSION#{sid}#EVAL"})["Item"]
+    assert "model_id" not in item

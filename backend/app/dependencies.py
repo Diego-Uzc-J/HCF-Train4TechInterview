@@ -6,7 +6,11 @@ from fastapi import Depends, HTTPException, Request
 from app.config import Settings, get_settings
 from app.repositories.dynamodb import get_table
 from app.repositories.sessions_repo import SessionRepository
-from app.services.bedrock_client import BedrockClient, get_bedrock_client
+from app.services.bedrock_client import (
+    BedrockClient,
+    get_bedrock_client,
+    get_evaluation_client,
+)
 
 DEV_USER_ID = "dev-user"
 
@@ -52,3 +56,7 @@ def get_repository(settings: Settings = Depends(get_settings)) -> SessionReposit
 
 def get_llm() -> BedrockClient:
     return get_bedrock_client()
+
+
+def get_evaluation_llm() -> BedrockClient:
+    return get_evaluation_client()

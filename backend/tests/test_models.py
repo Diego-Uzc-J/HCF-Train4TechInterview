@@ -119,3 +119,9 @@ def test_numero_de_turno_por_ronda_y_tipo():
     steps = [TurnType.QUESTION, TurnType.ANSWER, TurnType.FOLLOW_UP, TurnType.FOLLOWUP_ANSWER]
     numbers = [turn_number(k, t) for k in range(1, 6) for t in steps]
     assert numbers == list(range(1, 21))  # sin huecos ni repetidos, hasta 20 turnos
+
+
+@pytest.mark.parametrize("score", [True, False])
+def test_un_booleano_no_es_un_score_valido(score):
+    with pytest.raises(ValidationError):
+        Evaluation(**evaluation_data(claridad=criterion(score)))

@@ -10,15 +10,23 @@ FOLLOW_UP = "¿Qué pasa si el consumidor falla a mitad del procesamiento?"
 class FakeLLM:
     """Sustituto de BedrockClient. `on_call` permite simular efectos durante la llamada."""
 
-    def __init__(self, text=QUESTION, error=None, on_call=None, texts=None):
+    model_id = "us.amazon.nova-lite-v1:0"
+
+    def __init__(
+        self, text=QUESTION, error=None, on_call=None, texts=None, latency_ms=700, latencies=None
+    ):
         self.text = text
         self.texts = list(texts) if texts else None  # respuestas sucesivas, la última se repite
+        self.latency_ms = latency_ms
+        self.latencies = list(latencies) if latencies else None  # latencia por llamada
+        self.kwargs = []  # argumentos con nombre de cada llamada (max_tokens, temperature...)
         self.error = error
         self.on_call = on_call
         self.calls = []
 
     def generate(self, system, user, **kwargs):
         self.calls.append((system, user))
+        self.kwargs.append(kwargs)
         if self.on_call:
             self.on_call()
         if self.error:
@@ -31,7 +39,7 @@ class FakeLLM:
             model_id="us.amazon.nova-lite-v1:0",
             input_tokens=80,
             output_tokens=30,
-            latency_ms=700,
+            latency_ms=self.latencies.pop(0) if self.latencies else self.latency_ms,
         )
 
 
@@ -57,3 +65,19 @@ def api_gateway_event(method, path, body=None, identity=None, headers=None):
         "body": json.dumps(body) if body is not None else None,
         "isBase64Encoded": False,
     }
+
+
+def evaluation_json(claridad=8, complejidad=7, casos_borde=6, comunicacion=9, **extra):
+    """Salida JSON de evaluación como la devolvería el modelo."""
+    def crit(score):
+        return {"score": score, "feedback": f"Feedback con puntaje {score}."}
+
+    data = {
+        "claridad": crit(claridad),
+        "complejidad": crit(complejidad),
+        "casos_borde": crit(casos_borde),
+        "comunicacion": crit(comunicacion),
+        "resumen": "Buen desempeño general.",
+        **extra,
+    }
+    return json.dumps(data, ensure_ascii=False)

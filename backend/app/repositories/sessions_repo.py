@@ -22,6 +22,7 @@ from pydantic import BaseModel
 
 from app.models.domain import (
     Evaluation,
+    EvaluationMetadata,
     Session,
     SessionConfig,
     SessionDetail,
@@ -173,11 +174,12 @@ class SessionRepository:
         evaluation: Evaluation,
         *,
         question_index: int,
+        metadata: EvaluationMetadata | None = None,
     ) -> Session:
         """FOLLOWUP_ASKED -> COMPLETED en la última ronda.
 
         Solo vale si `question_index == num_questions`. Guarda la respuesta a la
-        repregunta y la evaluación.
+        repregunta y la evaluación, con los metadatos de su generación (RP1.3).
         """
         self._require_type(final_answer, TurnType.FOLLOWUP_ANSWER)
         return self._advance(
@@ -188,6 +190,7 @@ class SessionRepository:
             question_index=question_index,
             turns=[(final_answer, question_index)],
             evaluation=evaluation,
+            metadata=metadata,
             last_round=True,
         )
 
@@ -242,6 +245,7 @@ class SessionRepository:
         question_index: int,
         turns: list[tuple[Turn, int]],
         evaluation: Evaluation | None = None,
+        metadata: EvaluationMetadata | None = None,
         next_round: bool = False,
         last_round: bool = False,
     ) -> Session:
@@ -286,7 +290,9 @@ class SessionRepository:
             for turn, index in turns
         ]
         if evaluation is not None:
-            items.append(self._put(self._eval_item(user_id, session_id, evaluation, now)))
+            items.append(
+                self._put(self._eval_item(user_id, session_id, evaluation, metadata, now))
+            )
 
         try:
             self._client.transact_write_items(TransactItems=items)
@@ -348,10 +354,16 @@ class SessionRepository:
         }
 
     def _eval_item(
-        self, user_id: str, session_id: str, evaluation: Evaluation, now: datetime
+        self,
+        user_id: str,
+        session_id: str,
+        evaluation: Evaluation,
+        metadata: EvaluationMetadata | None,
+        now: datetime,
     ) -> dict[str, Any]:
         return {
             **_to_item(evaluation),
+            **(_to_item(metadata) if metadata else {}),
             "PK": user_pk(user_id),
             "SK": eval_sk(session_id),
             "item_type": "EVAL",

@@ -98,6 +98,14 @@ class CriterionScore(BaseModel):
     score: int = Field(ge=1, le=10)
     feedback: NonEmptyText
 
+    @field_validator("score", mode="before")
+    @classmethod
+    def _score_is_not_bool(cls, value: object) -> object:
+        # Python trata True como 1: un `true` del modelo no es un puntaje válido.
+        if isinstance(value, bool):
+            raise ValueError("score debe ser un entero de 1 a 10")
+        return value
+
 
 class Evaluation(BaseModel):
     """Evaluación final (RF3). `puntaje_global` lo calcula el Sistema."""
@@ -120,6 +128,20 @@ class Evaluation(BaseModel):
             self.comunicacion.score,
         ]
         return round(sum(scores) / len(scores), 1)
+
+
+class EvaluationMetadata(BaseModel):
+    """Datos de la generación de la evaluación que se guardan en el ítem EVAL (RP1.3).
+
+    Los tokens y la latencia suman todos los intentos.
+    """
+
+    model_id: str
+    prompt_version: str
+    input_tokens: int = Field(ge=0)
+    output_tokens: int = Field(ge=0)
+    latency_ms: int = Field(ge=0)
+    attempts: int = Field(default=1, ge=1)
 
 
 class SessionDetail(BaseModel):
