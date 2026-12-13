@@ -16,6 +16,8 @@ class Settings(BaseSettings):
     table_name: str = ""
     # Retención de ítems con IP, en días
     ttl_days: int = 30
+    # Longitud máxima de las respuestas del usuario (RS2.1)
+    max_answer_chars: int = 4000
     log_level: str = "INFO"
     # Solo para desarrollo local: permite operar sin identidad de Cognito usando
     # un usuario fijo. NO se define en la plantilla SAM, así que en AWS queda en False.

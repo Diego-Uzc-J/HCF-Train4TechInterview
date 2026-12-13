@@ -27,6 +27,15 @@ class SessionConfig(BaseModel):
     language: Language = Language.ES
 
 
+class AnswerRequest(BaseModel):
+    """Cuerpo de las respuestas del usuario. El límite de longitud es configurable
+    (`MAX_ANSWER_CHARS`) y se comprueba en el endpoint."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    answer: NonEmptyText
+
+
 class Session(BaseModel):
     """Ítem META de una sesión."""
 

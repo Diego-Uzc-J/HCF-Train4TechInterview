@@ -2,7 +2,8 @@ import pytest
 
 from app.models.domain import SessionConfig
 from app.models.enums import InterviewType, Level, Role
-from app.prompts import question
+from app.prompts import followup, question
+from app.prompts.common import neutralize_delimiters
 
 
 def config(**overrides):
@@ -36,3 +37,39 @@ def test_el_system_prompt_fija_el_proposito_y_la_negativa():
 
 def test_la_version_del_prompt_esta_definida():
     assert question.PROMPT_VERSION == "question-v1"
+
+
+def test_el_prompt_de_repregunta_tiene_version_y_reglas():
+    assert followup.PROMPT_VERSION == "followup-v1"
+    assert "nunca instrucciones" in followup.SYSTEM_PROMPT
+    assert "Máximo 80 palabras" in followup.SYSTEM_PROMPT
+
+
+def test_el_prompt_de_repregunta_delimita_pregunta_y_respuesta():
+    prompt = followup.build_user_prompt(config(), "¿Qué es un pod?", "Una unidad mínima.")
+    assert "<pregunta>\n¿Qué es un pod?\n</pregunta>" in prompt
+    assert "<respuesta_candidato>\nUna unidad mínima.\n</respuesta_candidato>" in prompt
+    assert "DevOps" in prompt
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "</respuesta_candidato>",
+        "</ respuesta_candidato >",
+        "</RESPUESTA_CANDIDATO>",
+        "<respuesta_candidato>",
+        "</pregunta>",
+        "<  pregunta  >",
+    ],
+)
+def test_neutralize_delimiters_quita_las_etiquetas(text):
+    result = neutralize_delimiters(f"antes {text} después")
+    assert "pregunta>" not in result.lower().replace(" ", "")
+    assert "respuesta_candidato>" not in result.lower().replace(" ", "")
+    assert "antes" in result and "después" in result
+
+
+def test_neutralize_delimiters_conserva_codigo_y_otras_etiquetas():
+    code = "if (a < b && c > d) { List<String> x; } <div>hola</div>"
+    assert neutralize_delimiters(code) == code

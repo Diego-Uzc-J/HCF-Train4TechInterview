@@ -8,29 +8,10 @@ from app.dependencies import get_llm, get_repository
 from app.main import app, handler
 from app.models.enums import SessionStatus
 from app.repositories.sessions_repo import SessionRepository, user_pk
-from app.services.bedrock_client import BedrockError, ModelResponse
+from app.services.bedrock_client import BedrockError
+from tests.helpers import QUESTION, FakeLLM, api_gateway_event
 
-QUESTION = "¿Cómo diseñarías un sistema de colas con reintentos?"
 VALID_BODY = {"role": "Backend", "level": "Senior", "interview_type": "diseno_sistemas"}
-
-
-class FakeLLM:
-    def __init__(self, text=QUESTION, error=None):
-        self.text = text
-        self.error = error
-        self.calls = []
-
-    def generate(self, system, user, **kwargs):
-        self.calls.append((system, user))
-        if self.error:
-            raise self.error
-        return ModelResponse(
-            text=self.text,
-            model_id="us.amazon.nova-lite-v1:0",
-            input_tokens=80,
-            output_tokens=30,
-            latency_ms=700,
-        )
 
 
 @pytest.fixture
@@ -133,40 +114,20 @@ def test_sin_identidad_da_403_y_no_llama_a_bedrock(repo, llm):
     assert llm.calls == []
 
 
-def api_gateway_event(body, identity):
-    return {
-        "resource": "/{proxy+}",
-        "path": "/sessions",
-        "httpMethod": "POST",
-        "headers": {"Content-Type": "application/json", "x-user-id": "suplantado"},
-        "multiValueHeaders": {},
-        "queryStringParameters": None,
-        "multiValueQueryStringParameters": None,
-        "pathParameters": {"proxy": "sessions"},
-        "stageVariables": None,
-        "requestContext": {
-            "resourcePath": "/{proxy+}",
-            "httpMethod": "POST",
-            "path": "/Prod/sessions",
-            "stage": "Prod",
-            "identity": identity,
-        },
-        "body": json.dumps(body),
-        "isBase64Encoded": False,
-    }
-
-
 def test_identidad_e_ip_salen_del_evento_de_api_gateway(repo, llm, table):
     app.dependency_overrides[get_repository] = lambda: repo
     app.dependency_overrides[get_llm] = lambda: llm
     app.dependency_overrides[get_settings] = lambda: Settings(allow_dev_identity=False)
     event = api_gateway_event(
+        "POST",
+        "/sessions",
         VALID_BODY,
         {
             "cognitoIdentityId": "us-east-2:abc-123",
             "sourceIp": "198.51.100.23",
             "userAgent": "Mozilla/5.0 test",
         },
+        headers={"x-user-id": "suplantado"},
     )
     try:
         result = handler(event, None)
@@ -187,7 +148,7 @@ def test_evento_sin_cognito_identity_id_da_403(repo, llm):
     app.dependency_overrides[get_repository] = lambda: repo
     app.dependency_overrides[get_llm] = lambda: llm
     app.dependency_overrides[get_settings] = lambda: Settings(allow_dev_identity=False)
-    event = api_gateway_event(VALID_BODY, {"sourceIp": "198.51.100.23"})
+    event = api_gateway_event("POST", "/sessions", VALID_BODY, {"sourceIp": "198.51.100.23"})
     try:
         result = handler(event, None)
     finally:
