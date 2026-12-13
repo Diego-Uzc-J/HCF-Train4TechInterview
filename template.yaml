@@ -1,6 +1,6 @@
 AWSTemplateFormatVersion: "2010-09-09"
 Transform: AWS::Serverless-2016-10-31
-Description: Copiloto de Entrevistas Técnicas (MVP hackathon AWS) - Tasks 1-7
+Description: Copiloto de Entrevistas Técnicas (MVP hackathon AWS) - Tasks 1-9
 
 Parameters:
   StageName:
@@ -27,8 +27,11 @@ Parameters:
     Description: Versión del guardrail que usa la aplicación. DRAFT aplica los cambios al instante.
   CorsAllowedOrigin:
     Type: String
-    Default: http://localhost:5173
-    Description: Origen del frontend permitido por CORS (sin barra final). En producción, el dominio de CloudFront.
+    Default: ""
+    Description: >-
+      Origen del frontend permitido por CORS, sin barra final. Vacío (recomendado) usa el
+      dominio de CloudFront de este stack. Para desarrollar en local contra este backend,
+      despliega con CorsAllowedOrigin=http://localhost:5173 (solo se admite un origen a la vez).
   MaxSessionsPerHour:
     Type: Number
     Default: 10
@@ -45,6 +48,9 @@ Parameters:
     MinValue: 1
     Description: Días de retención de sesiones, turnos y evaluaciones (incluye la IP).
 
+Conditions:
+  CustomCorsOrigin: !Not [!Equals [!Ref CorsAllowedOrigin, ""]]
+
 Globals:
   Function:
     Runtime: python3.12
@@ -59,7 +65,10 @@ Globals:
         TTL_DAYS: !Ref TtlDays
         GUARDRAIL_ID: !GetAtt InterviewGuardrail.GuardrailId
         GUARDRAIL_VERSION: !Ref GuardrailVersion
-        CORS_ALLOW_ORIGINS: !Ref CorsAllowedOrigin
+        CORS_ALLOW_ORIGINS: !If
+          - CustomCorsOrigin
+          - !Ref CorsAllowedOrigin
+          - !Sub https://${FrontendDistribution.DomainName}
         RATE_MAX_SESSIONS_PER_HOUR: !Ref MaxSessionsPerHour
         RATE_MAX_MODEL_CALLS_PER_HOUR: !Ref MaxModelCallsPerHour
 
@@ -250,6 +259,143 @@ Resources:
       IdentityPoolId: !Ref IdentityPool
       Roles:
         authenticated: !GetAtt AuthenticatedRole.Arn
+  # ---------- Frontend: S3 privado + CloudFront con OAC ----------
+  FrontendBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      # Nunca público: solo CloudFront lee los objetos, mediante OAC (ver FrontendBucketPolicy).
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      OwnershipControls:
+        Rules:
+          - ObjectOwnership: BucketOwnerEnforced
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+      LifecycleConfiguration:
+        Rules:
+          - Id: AbortIncompleteUploads
+            Status: Enabled
+            AbortIncompleteMultipartUpload:
+              DaysAfterInitiation: 1
+  FrontendOriginAccessControl:
+    Type: AWS::CloudFront::OriginAccessControl
+    Properties:
+      OriginAccessControlConfig:
+        Name: !Sub ${AWS::StackName}-frontend
+        Description: Acceso de CloudFront al bucket privado del frontend
+        OriginAccessControlOriginType: s3
+        SigningBehavior: always
+        SigningProtocol: sigv4
+  FrontendHeadersPolicy:
+    Type: AWS::CloudFront::ResponseHeadersPolicy
+    Properties:
+      ResponseHeadersPolicyConfig:
+        Name: !Sub ${AWS::StackName}-frontend-security
+        Comment: Cabeceras de seguridad del frontend
+        SecurityHeadersConfig:
+          # connect-src solo admite la API (cualquier API Gateway de esta región, para no crear
+          # una dependencia circular con la API) y los dos endpoints de Cognito que usa el navegador.
+          ContentSecurityPolicy:
+            Override: true
+            ContentSecurityPolicy: !Sub >-
+              default-src 'self';
+              script-src 'self';
+              style-src 'self';
+              img-src 'self' data:;
+              font-src 'self';
+              connect-src 'self' https://*.execute-api.${AWS::Region}.amazonaws.com https://cognito-idp.${AWS::Region}.amazonaws.com https://cognito-identity.${AWS::Region}.amazonaws.com;
+              object-src 'none';
+              base-uri 'self';
+              form-action 'self';
+              frame-ancestors 'none'
+          ContentTypeOptions:
+            Override: true
+          FrameOptions:
+            FrameOption: DENY
+            Override: true
+          ReferrerPolicy:
+            ReferrerPolicy: no-referrer
+            Override: true
+          StrictTransportSecurity:
+            AccessControlMaxAgeSec: 63072000
+            IncludeSubdomains: true
+            Preload: false
+            Override: true
+        CustomHeadersConfig:
+          Items:
+            - Header: Permissions-Policy
+              Value: geolocation=(), microphone=(), camera=(), payment=()
+              Override: true
+  FrontendDistribution:
+    Type: AWS::CloudFront::Distribution
+    Properties:
+      DistributionConfig:
+        Enabled: true
+        Comment: !Sub ${AWS::StackName} frontend
+        DefaultRootObject: index.html
+        HttpVersion: http2and3
+        IPV6Enabled: true
+        PriceClass: PriceClass_100
+        Origins:
+          - Id: frontend-bucket
+            DomainName: !GetAtt FrontendBucket.RegionalDomainName
+            OriginAccessControlId: !GetAtt FrontendOriginAccessControl.Id
+            S3OriginConfig:
+              OriginAccessIdentity: ""
+        DefaultCacheBehavior:
+          TargetOriginId: frontend-bucket
+          ViewerProtocolPolicy: redirect-to-https
+          AllowedMethods: [GET, HEAD]
+          CachedMethods: [GET, HEAD]
+          Compress: true
+          # Managed-CachingOptimized. Respeta el Cache-Control de cada objeto: los archivos con hash
+          # en el nombre llevan caché larga e index.html lleva no-cache (ver scripts/deploy_frontend.py).
+          CachePolicyId: 658327ea-f89d-4fab-a63d-7e88639e58f6
+          ResponseHeadersPolicyId: !Ref FrontendHeadersPolicy
+        # La aplicación usa rutas del navegador (/interview/<id>). S3 responde 403 a las claves que no
+        # existen (con OAC y sin ListBucket), así que 403 y 404 devuelven index.html.
+        CustomErrorResponses:
+          - ErrorCode: 403
+            ResponseCode: 200
+            ResponsePagePath: /index.html
+            ErrorCachingMinTTL: 0
+          - ErrorCode: 404
+            ResponseCode: 200
+            ResponsePagePath: /index.html
+            ErrorCachingMinTTL: 0
+        ViewerCertificate:
+          CloudFrontDefaultCertificate: true
+  FrontendBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref FrontendBucket
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: AllowCloudFrontRead
+            Effect: Allow
+            Principal:
+              Service: cloudfront.amazonaws.com
+            Action: s3:GetObject
+            Resource: !Sub ${FrontendBucket.Arn}/*
+            Condition:
+              StringEquals:
+                AWS:SourceArn: !Sub arn:${AWS::Partition}:cloudfront::${AWS::AccountId}:distribution/${FrontendDistribution}
+          - Sid: DenyInsecureTransport
+            Effect: Deny
+            Principal: "*"
+            Action: s3:*
+            Resource:
+              - !GetAtt FrontendBucket.Arn
+              - !Sub ${FrontendBucket.Arn}/*
+            Condition:
+              Bool:
+                aws:SecureTransport: "false"
   ApiFunctionLogGroup:
     Type: AWS::Logs::LogGroup
     Properties:
@@ -268,7 +414,10 @@ Resources:
         AddDefaultAuthorizerToCorsPreflight: false
       # Respuestas a los preflight (OPTIONS). Las respuestas reales las firma la Lambda.
       Cors:
-        AllowOrigin: !Sub "'${CorsAllowedOrigin}'"
+        AllowOrigin: !If
+          - CustomCorsOrigin
+          - !Sub "'${CorsAllowedOrigin}'"
+          - !Sub "'https://${FrontendDistribution.DomainName}'"
         AllowMethods: "'GET,POST,OPTIONS'"
         AllowHeaders: "'Authorization,Content-Type,X-Amz-Date,X-Amz-Security-Token,X-Amz-Content-Sha256,X-Amz-User-Agent'"
         MaxAge: "'600'"
@@ -278,11 +427,17 @@ Resources:
         DEFAULT_4XX:
           ResponseParameters:
             Headers:
-              Access-Control-Allow-Origin: !Sub "'${CorsAllowedOrigin}'"
+              Access-Control-Allow-Origin: !If
+                - CustomCorsOrigin
+                - !Sub "'${CorsAllowedOrigin}'"
+                - !Sub "'https://${FrontendDistribution.DomainName}'"
         DEFAULT_5XX:
           ResponseParameters:
             Headers:
-              Access-Control-Allow-Origin: !Sub "'${CorsAllowedOrigin}'"
+              Access-Control-Allow-Origin: !If
+                - CustomCorsOrigin
+                - !Sub "'${CorsAllowedOrigin}'"
+                - !Sub "'https://${FrontendDistribution.DomainName}'"
       # Throttling del stage (RS4.3).
       MethodSettings:
         - ResourcePath: "/*"
@@ -363,3 +518,10 @@ Outputs:
     Value: !Ref IdentityPool
   AwsRegion:
     Value: !Ref AWS::Region
+  FrontendUrl:
+    Description: URL pública del frontend
+    Value: !Sub https://${FrontendDistribution.DomainName}
+  FrontendBucketName:
+    Value: !Ref FrontendBucket
+  FrontendDistributionId:
+    Value: !Ref FrontendDistribution

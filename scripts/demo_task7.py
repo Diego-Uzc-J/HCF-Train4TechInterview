@@ -4,7 +4,7 @@ Crea un usuario de prueba, ejecuta los casos y, al terminar, borra sus datos y e
 
 Uso:
     .venv/bin/python scripts/demo_task7.py [--region us-east-2] [--stack interview-copilot]
-                                           [--origin http://localhost:5173] [--skip-limit]
+                                           [--origin <origen permitido>] [--skip-limit]
 
 La contraseña del usuario se genera al ejecutar y no se imprime ni se guarda.
 """
@@ -61,7 +61,7 @@ def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--region", default="us-east-2")
     parser.add_argument("--stack", default="interview-copilot")
-    parser.add_argument("--origin", default="http://localhost:5173")
+    parser.add_argument("--origin", default=None, help="Por defecto, la salida FrontendUrl del stack")
     parser.add_argument("--skip-limit", action="store_true", help="No agotar el límite de sesiones")
     args = parser.parse_args()
 
@@ -70,6 +70,7 @@ def main() -> int:
     identity = boto3.client("cognito-identity", region_name=args.region)
     out = outputs(cfn, args.stack)
     base = out["ApiUrl"].rstrip("/")
+    args.origin = args.origin or out["FrontendUrl"].rstrip("/")
     pool_id, client_id, identity_pool = out["UserPoolId"], out["UserPoolClientId"], out["IdentityPoolId"]
     failures: list[str] = []
 

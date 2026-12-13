@@ -151,14 +151,25 @@ def test_solo_health_es_publico():
     assert "Auth" not in events["Root"]["Properties"]  # el proxy usa el autorizador por defecto
 
 
+CORS_ORIGIN = {
+    "If": [
+        "CustomCorsOrigin",
+        {"Sub": "'${CorsAllowedOrigin}'"},
+        {"Sub": "'https://${FrontendDistribution.DomainName}'"},
+    ]
+}
+
+
 def test_cors_usa_un_origen_concreto_y_nunca_el_comodin():
-    assert API["Cors"]["AllowOrigin"] == {"Sub": "'${CorsAllowedOrigin}'"}
-    assert TEMPLATE["Parameters"]["CorsAllowedOrigin"]["Default"] != "*"
+    # Por defecto el origen es el dominio de CloudFront; con CorsAllowedOrigin se sustituye (desarrollo local).
+    assert API["Cors"]["AllowOrigin"] == CORS_ORIGIN
+    assert TEMPLATE["Parameters"]["CorsAllowedOrigin"]["Default"] == ""
+    assert "*" not in str(TEMPLATE["Parameters"]["CorsAllowedOrigin"].get("AllowedPattern", ""))
     for header in ("Authorization", "X-Amz-Date", "X-Amz-Security-Token", "Content-Type"):
         assert header in API["Cors"]["AllowHeaders"]
     for response in ("DEFAULT_4XX", "DEFAULT_5XX"):
         headers = API["GatewayResponses"][response]["ResponseParameters"]["Headers"]
-        assert headers["Access-Control-Allow-Origin"] == {"Sub": "'${CorsAllowedOrigin}'"}
+        assert headers["Access-Control-Allow-Origin"] == CORS_ORIGIN
 
 
 def test_el_throttling_del_stage_sigue_configurado():
@@ -168,7 +179,9 @@ def test_el_throttling_del_stage_sigue_configurado():
 
 def test_la_lambda_recibe_los_limites_y_el_origen_de_cors():
     env = TEMPLATE["Globals"]["Function"]["Environment"]["Variables"]
-    assert env["CORS_ALLOW_ORIGINS"] == {"Ref": "CorsAllowedOrigin"}
+    assert env["CORS_ALLOW_ORIGINS"] == {
+        "If": ["CustomCorsOrigin", {"Ref": "CorsAllowedOrigin"}, {"Sub": "https://${FrontendDistribution.DomainName}"}]
+    }
     assert env["RATE_MAX_SESSIONS_PER_HOUR"] == {"Ref": "MaxSessionsPerHour"}
     assert env["RATE_MAX_MODEL_CALLS_PER_HOUR"] == {"Ref": "MaxModelCallsPerHour"}
     params = TEMPLATE["Parameters"]
@@ -196,4 +209,67 @@ def test_el_user_pool_exige_email_y_una_contrasena_robusta():
 
 def test_las_salidas_para_el_frontend():
     for output in ("ApiUrl", "UserPoolId", "UserPoolClientId", "IdentityPoolId", "AwsRegion"):
+        assert output in TEMPLATE["Outputs"]
+
+
+# ---------- Task 9: alojamiento del frontend (S3 + CloudFront) ----------
+BUCKET = RESOURCES["FrontendBucket"]["Properties"]
+DISTRIBUTION = RESOURCES["FrontendDistribution"]["Properties"]["DistributionConfig"]
+HEADERS = RESOURCES["FrontendHeadersPolicy"]["Properties"]["ResponseHeadersPolicyConfig"]
+
+
+def test_el_bucket_del_frontend_es_privado_y_cifrado():
+    assert all(BUCKET["PublicAccessBlockConfiguration"].values())
+    assert len(BUCKET["PublicAccessBlockConfiguration"]) == 4
+    assert BUCKET["OwnershipControls"]["Rules"][0]["ObjectOwnership"] == "BucketOwnerEnforced"
+    (rule,) = BUCKET["BucketEncryption"]["ServerSideEncryptionConfiguration"]
+    assert rule["ServerSideEncryptionByDefault"]["SSEAlgorithm"] == "AES256"
+
+
+def test_solo_cloudfront_de_esta_distribucion_lee_el_bucket_y_se_exige_tls():
+    statements = {s["Sid"]: s for s in RESOURCES["FrontendBucketPolicy"]["Properties"]["PolicyDocument"]["Statement"]}
+    allow = statements["AllowCloudFrontRead"]
+    assert allow["Principal"] == {"Service": "cloudfront.amazonaws.com"}
+    assert allow["Action"] == "s3:GetObject"
+    assert "distribution/${FrontendDistribution}" in allow["Condition"]["StringEquals"]["AWS:SourceArn"]["Sub"]
+    deny = statements["DenyInsecureTransport"]
+    assert deny["Effect"] == "Deny"
+    assert deny["Condition"]["Bool"]["aws:SecureTransport"] == "false"
+
+
+def test_cloudfront_usa_oac_y_fuerza_https():
+    oac = RESOURCES["FrontendOriginAccessControl"]["Properties"]["OriginAccessControlConfig"]
+    assert (oac["SigningBehavior"], oac["SigningProtocol"], oac["OriginAccessControlOriginType"]) == ("always", "sigv4", "s3")
+    (origin,) = DISTRIBUTION["Origins"]
+    assert origin["OriginAccessControlId"] == {"GetAtt": "FrontendOriginAccessControl.Id"}
+    assert origin["S3OriginConfig"]["OriginAccessIdentity"] == ""
+    behavior = DISTRIBUTION["DefaultCacheBehavior"]
+    assert behavior["ViewerProtocolPolicy"] == "redirect-to-https"
+    assert behavior["AllowedMethods"] == ["GET", "HEAD"]
+    assert DISTRIBUTION["DefaultRootObject"] == "index.html"
+
+
+def test_las_rutas_del_navegador_vuelven_a_index_html():
+    errors = {e["ErrorCode"]: e for e in DISTRIBUTION["CustomErrorResponses"]}
+    assert set(errors) == {403, 404}
+    for error in errors.values():
+        assert (error["ResponsePagePath"], error["ResponseCode"], error["ErrorCachingMinTTL"]) == ("/index.html", 200, 0)
+
+
+def test_las_cabeceras_de_seguridad_del_frontend():
+    security = HEADERS["SecurityHeadersConfig"]
+    csp = security["ContentSecurityPolicy"]["ContentSecurityPolicy"]["Sub"]
+    for directive in ("default-src 'self'", "script-src 'self'", "object-src 'none'", "frame-ancestors 'none'"):
+        assert directive in csp
+    connect = next(d for d in csp.split(";") if d.strip().startswith("connect-src"))
+    assert "cognito-idp." in connect and "cognito-identity." in connect and "execute-api" in connect
+    assert "*" not in connect.replace("https://*.execute-api", "")
+    assert "unsafe-inline" not in csp and "unsafe-eval" not in csp
+    assert security["ContentTypeOptions"]["Override"] is True
+    assert security["FrameOptions"]["FrameOption"] == "DENY"
+    assert security["StrictTransportSecurity"]["AccessControlMaxAgeSec"] >= 31536000
+
+
+def test_las_salidas_del_frontend():
+    for output in ("FrontendUrl", "FrontendBucketName", "FrontendDistributionId"):
         assert output in TEMPLATE["Outputs"]

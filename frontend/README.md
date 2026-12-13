@@ -17,9 +17,18 @@ npm install
 npm run dev                                            # http://localhost:5173
 ```
 
-El puerto 5173 es fijo (`strictPort`): el backend solo acepta ese origen por CORS (parámetro
-`CorsAllowedOrigin` de la plantilla). Si usas otro, despliega con
-`sam deploy --parameter-overrides CorsAllowedOrigin=http://localhost:PUERTO`.
+El puerto 5173 es fijo (`strictPort`). Por defecto el backend solo acepta por CORS el dominio de
+CloudFront, así que para desarrollar en local hay que permitir `localhost` (un solo origen a la vez):
+`scripts/deploy.sh http://localhost:5173`. Para volver al dominio de CloudFront: `scripts/deploy.sh`.
+
+## Despliegue en CloudFront
+```bash
+scripts/deploy.sh   # sam build + sam deploy + compilar y subir a S3 + invalidar + smoke test
+```
+Solo el frontend (sin tocar el backend): `.venv/bin/python scripts/deploy_frontend.py`.
+Smoke test aislado: `.venv/bin/python scripts/smoke_test.py`. La URL es la salida `FrontendUrl` del stack.
+E2E contra la URL pública (crea antes el usuario de prueba y exporta `E2E_EMAIL` y `E2E_PASSWORD`):
+`E2E_BASE_URL=<FrontendUrl> npm run e2e`.
 
 Para entrar hace falta una cuenta. Se puede crear desde la propia pantalla («Crear una cuenta»,
 con verificación por correo) o por administrador:
