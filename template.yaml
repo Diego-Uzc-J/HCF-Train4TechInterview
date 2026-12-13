@@ -1,6 +1,6 @@
 AWSTemplateFormatVersion: "2010-09-09"
 Transform: AWS::Serverless-2016-10-31
-Description: Copiloto de Entrevistas Técnicas (MVP hackathon AWS) - Task 1, esqueleto
+Description: Copiloto de Entrevistas Técnicas (MVP hackathon AWS) - Tasks 1-2
 
 Parameters:
   StageName:
@@ -17,6 +17,11 @@ Parameters:
   LogRetentionDays:
     Type: Number
     Default: 14
+  TtlDays:
+    Type: Number
+    Default: 30
+    MinValue: 1
+    Description: Días de retención de sesiones, turnos y evaluaciones (incluye la IP).
 
 Globals:
   Function:
@@ -28,8 +33,39 @@ Globals:
       Variables:
         BEDROCK_MODEL_ID: !Ref BedrockModelId
         LOG_LEVEL: !Ref LogLevel
+        TABLE_NAME: !Ref InterviewTable
+        TTL_DAYS: !Ref TtlDays
 
 Resources:
+  InterviewTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub ${AWS::StackName}-table
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - {AttributeName: PK, AttributeType: S}
+        - {AttributeName: SK, AttributeType: S}
+        - {AttributeName: gsi1pk, AttributeType: S}
+        - {AttributeName: gsi1sk, AttributeType: S}
+      KeySchema:
+        - {AttributeName: PK, KeyType: HASH}
+        - {AttributeName: SK, KeyType: RANGE}
+      GlobalSecondaryIndexes:
+        # Índice disperso: solo los ítems META (historial por fecha).
+        - IndexName: GSI1
+          KeySchema:
+            - {AttributeName: gsi1pk, KeyType: HASH}
+            - {AttributeName: gsi1sk, KeyType: RANGE}
+          Projection:
+            ProjectionType: ALL
+      TimeToLiveSpecification:
+        AttributeName: ttl
+        Enabled: true
+      # Cifrado con KMS usando la clave administrada por AWS (alias/aws/dynamodb).
+      SSESpecification:
+        SSEEnabled: true
+        SSEType: KMS
+
   ApiFunctionLogGroup:
     Type: AWS::Logs::LogGroup
     Properties:
@@ -55,6 +91,19 @@ Resources:
       CodeUri: backend/
       Handler: app.main.handler
       Description: FastAPI + Mangum
+      Policies:
+        - Version: "2012-10-17"
+          Statement:
+            - Sid: InterviewTableAccess
+              Effect: Allow
+              Action:
+                - dynamodb:GetItem
+                - dynamodb:PutItem
+                - dynamodb:UpdateItem
+                - dynamodb:Query
+              Resource:
+                - !GetAtt InterviewTable.Arn
+                - !Sub ${InterviewTable.Arn}/index/GSI1
       Events:
         Root:
           Type: Api
@@ -69,3 +118,5 @@ Outputs:
     Value: !Sub https://${Api}.execute-api.${AWS::Region}.${AWS::URLSuffix}/${StageName}
   ApiFunctionName:
     Value: !Ref ApiFunction
+  TableName:
+    Value: !Ref InterviewTable
