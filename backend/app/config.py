@@ -1,0 +1,24 @@
+"""Configuración de la aplicación, leída de variables de entorno."""
+from functools import lru_cache
+
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_prefix="", extra="ignore")
+
+    # Modelo de Bedrock (Nova Lite por defecto, vía inference profile "us.")
+    bedrock_model_id: str = "us.amazon.nova-lite-v1:0"
+    # Guardrail de Bedrock (se crea en la Task 6)
+    guardrail_id: str = ""
+    guardrail_version: str = "DRAFT"
+    # Tabla DynamoDB (se crea en la Task 2)
+    table_name: str = ""
+    # Retención de ítems con IP, en días
+    ttl_days: int = 30
+    log_level: str = "INFO"
+
+
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()

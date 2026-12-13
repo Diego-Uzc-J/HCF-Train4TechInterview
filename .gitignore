@@ -1,0 +1,33 @@
+# Kiro (configuraciones locales y posibles tokens MCP)
+.kiro/settings/
+.kiro/
+
+# AWS SAM y configuración local
+.aws-sam/
+.aws/
+samconfig.toml
+
+# Variables de entorno y secretos
+.env
+.env.local
+.env.*.local
+
+# Python / FastAPI / Pytest
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.coverage
+htmlcov/
+
+# Frontend React + Vite
+node_modules/
+dist/
+dist-ssr/
+*.local
+
+# Otros
+servicios.md
+memory.md
