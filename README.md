@@ -1,8 +1,64 @@
-# Copiloto de Entrevistas Técnicas
+# 🎯 Copiloto Inteligente de Entrevistas Técnicas (AWS Hackathon MVP)
 
-MVP para practicar entrevistas técnicas en español. El usuario elige rol, nivel, tipo de entrevista y número de preguntas (1 o 5). En cada ronda responde una pregunta y una repregunta, generadas con Amazon Bedrock (Nova Lite), y al final recibe una evaluación con cuatro criterios. Hay guardrails contra prompt injection en cada entrada y en cada salida del modelo.
+![AWS](https://img.shields.io/badge/AWS-Serverless-232F3E?style=for-the-badge&logo=amazonwebservices&logoColor=white)
+![Amazon Bedrock](https://img.shields.io/badge/Amazon_Bedrock-Nova_Lite_%26_Guardrails-01A88D?style=for-the-badge&logo=amazonwebservices&logoColor=white)
+![AWS Lambda](https://img.shields.io/badge/AWS-Lambda-FF9900?style=for-the-badge&logo=awslambda&logoColor=white)
+![Amazon DynamoDB](https://img.shields.io/badge/Amazon-DynamoDB-4053D6?style=for-the-badge&logo=amazondynamodb&logoColor=white)
+![API Gateway](https://img.shields.io/badge/Amazon-API_Gateway-FF4F8B?style=for-the-badge&logo=amazonapigateway&logoColor=white)
+![Amazon Cognito](https://img.shields.io/badge/Amazon-Cognito-DD344C?style=for-the-badge&logo=amazoncognito&logoColor=white)
+![Amazon S3](https://img.shields.io/badge/Amazon-S3-569A31?style=for-the-badge&logo=amazons3&logoColor=white)
+![Amazon CloudFront](https://img.shields.io/badge/Amazon-CloudFront-8C4FFF?style=for-the-badge&logo=amazoncloudfront&logoColor=white)
+![Amazon CloudWatch](https://img.shields.io/badge/Amazon-CloudWatch-FF4F8B?style=for-the-badge&logo=amazoncloudwatch&logoColor=white)
+![AWS SAM](https://img.shields.io/badge/AWS-SAM-232F3E?style=for-the-badge&logo=amazonwebservices&logoColor=white)
 
-- Demo: salida `FrontendUrl` del stack (hoy `https://d1p9p9rtv3hxg0.cloudfront.net`).
+![Python](https://img.shields.io/badge/Python-3.12-3776AB?style=flat-square&logo=python&logoColor=white)
+![FastAPI](https://img.shields.io/badge/FastAPI-Mangum-009688?style=flat-square&logo=fastapi&logoColor=white)
+![Pydantic](https://img.shields.io/badge/Pydantic-Validation-E92063?style=flat-square&logo=pydantic&logoColor=white)
+![React](https://img.shields.io/badge/React-Frontend-61DAFB?style=flat-square&logo=react&logoColor=black)
+![Vite](https://img.shields.io/badge/Vite-Bundler-646CFF?style=flat-square&logo=vite&logoColor=white)
+![Pytest](https://img.shields.io/badge/Pytest-Moto-0A9EDC?style=flat-square&logo=pytest&logoColor=white)
+![Vitest](https://img.shields.io/badge/Vitest-Testing-6E9F18?style=flat-square&logo=vitest&logoColor=white)
+
+Train4TechInterview es un copiloto serverless para practicar entrevistas técnicas de TI con **preguntas dinámicas, repreguntas contextuales y evaluación estructurada**, blindado contra *prompt injection* y uso fuera de tema (utilizando guardrails en capas).
+
+El candidato configura **rol** (`Backend`, `Frontend`, `DevOps`, `Data`, `Cloud`), **nivel** (`Junior`, `Semi-Senior`, `Senior`), **tipo de entrevista** (`conceptos`, `diseño de sistemas`, `coding`, `troubleshooting`) y **duración (1 o 5 preguntas)**. En cada ronda responde a una pregunta técnica y a una repregunta adaptada a su respuesta; al finalizar la última ronda, recibe un diagnóstico estructurado con puntajes del 1 al 10 y *feedback* accionable.
+
+---
+
+## 🚀 Despliegue en Vivo
+Interactúa con el dashboard directamente en la nube:
+
+👉 **App en [d1p9p9rtv3hxg0.cloudfront.net](https://d1p9p9rtv3hxg0.cloudfront.net)**
+
+---
+
+## 💡 Impacto Tecnológico
+
+* **Entrevista técnica realista y guiada:** va más allá de un banco de preguntas estático al combinar pregunta inicial + repregunta contextual basada en la respuesta del candidato, cerrando con una evaluación estructurada en `claridad`, `complejidad`, `casos_borde` y `comunicacion`, más `resumen` y `puntaje_global` calculado por el sistema.
+* **Adaptabilidad a distintos perfiles y ritmos:** permite elegir rol (`Backend`, `Frontend`, `DevOps`, `Data`, `Cloud`), nivel (`Junior`, `Semi-Senior`, `Senior`), tipo (`conceptos`, `diseño de sistemas`, `coding`, `troubleshooting`) y sesiones de **1 o 5 preguntas**, con historial para consultar o reanudar sesiones pendientes.
+* **Práctica segura en entornos educativos y de selección:** evita desvíos fuera de tema o manipulación de la evaluación, facilitando su uso en academias, *bootcamps* y preparación de talento técnico.
+
+---
+
+## 🚀 Innovación
+
+* **Seguridad en capas contra *prompt injection* con métricas:** combina validación de longitud, neutralización de delimitadores (`neutralize_delimiters`) en etiquetas como `<pregunta>`, `<respuesta_candidato>`, `<repregunta>` y `<transcripcion>`, *Guardrails* en entrada y salida, detección de fuga de instrucciones y bloqueo temporal (`blocked_until`) tras **3 intentos**. En pruebas con nivel **Standard**, pasó de **9/14** ataques colados (en nivel *Classic*) a **0/14**, manteniendo **14/15** respuestas técnicas legítimas aprobadas.
+* **Control de concurrencia y cuotas por usuario real bajo `AWS_IAM`:** como los *usage plans* estándar de API Gateway no segmentan por usuario con `AWS_IAM`, implementa contadores atómicos por hora en DynamoDB para **sesiones** y **llamadas al modelo**, además de escrituras condicionales y transacciones para que ante dos peticiones simultáneas sobre la misma ronda solo una avance y la otra reciba `409`.
+* **Costos predecibles y salida robusta:** opera bajo un modelo *serverless* *pay-per-request* con *prompts* versionados, límite configurable de tamaño de transcripción, validación Pydantic de la evaluación con un reintento automático si el JSON falla (`502` controlado si persiste) y transparencia en el número de llamadas al modelo por sesión.
+
+---
+
+## ☁️ Uso de Servicios de AWS
+
+Cada servicio cumple una función específica dentro del flujo, la persistencia y las barreras de seguridad del copiloto:
+
+* **Amazon Bedrock (Converse API + Amazon Nova):** genera preguntas iniciales (`question-v1` y `question-v2` evitando repetir temas), repreguntas contextuales (`followup-v1`) y la evaluación final (`evaluation-v1`) sobre la transcripción completa. Utiliza **Amazon Nova Lite** por defecto (ID configurable por variable de entorno), con `max_tokens` y `read_timeout` ajustados específicamente en la llamada de evaluación.
+* **Amazon Bedrock Guardrails (`ApplyGuardrail`):** inspecciona entradas en **cada ronda** antes de llamar al modelo y valida salidas usando el nivel **Standard** (`us.guardrail.v1:0`), filtros de contenido (`PROMPT_ATTACK`, `HATE`, `INSULTS`, `SEXUAL`, `VIOLENCE`, `MISCONDUCT`) y temas denegados (`TareasAjenasALaEntrevista`, `RevelarInstrucciones`, `ManipularLaEvaluacion`).
+* **Amazon DynamoDB (Single-Table, On-Demand, KMS, TTL):** almacena sesiones (`#META`), turnos (`#TURN#<nn>`), evaluaciones (`#EVAL`), eventos de seguridad (`SEC#<timestamp>`), bloqueos temporales (`STATE#BLOCK`) y cuotas horarias por usuario (`RATE#<yyyymmddhh>`), con cifrado KMS, TTL y escrituras condicionales / `TransactWriteItems` para transiciones atómicas.
+* **Amazon Cognito (User Pool + Identity Pool) + API Gateway REST + AWS Lambda (Python 3.12, FastAPI + Mangum):** autentica usuarios sin acceso anónimo, entrega credenciales temporales con un rol IAM de mínimo privilegio, exige autorización `AWS_IAM` (firma **SigV4**) por HTTPS y aplica *throttling* a nivel de *stage*.
+* **Amazon S3 (privado) + Amazon CloudFront (OAC) + Amazon CloudWatch:** distribuye el *frontend* React + Vite con CORS ajustado al dominio de CloudFront y centraliza *logs* estructurados (`request_id`, `session_id`, sin *tokens*, credenciales ni respuestas completas) junto con métricas y alarmas de errores `5xx` y bloqueos.
+
+---
 
 ## Arquitectura
 
@@ -185,3 +241,6 @@ frontend/           React + Vite + TypeScript, con su propio README
 scripts/            deploy.sh, deploy_frontend.py, smoke_test.py, adversarial_suite.py, write_frontend_env.py, demos de las Tasks 2 y 7
 template.yaml       SAM: API, Lambda, DynamoDB, guardrail, Cognito, S3 + CloudFront, alarmas
 ```
+
+---
+*Creado por Ing. Diego A. Uzcátegui J. | www.linkedin.com/in/diego-uzc-j | Portafolio Profesional*
