@@ -32,6 +32,21 @@ Interactúa con el dashboard directamente en la nube:
 
 ---
 
+## 📑 Tabla de Contenidos
+
+* [Impacto Tecnológico](#-impacto-tecnológico)
+* [Innovación](#-innovación)
+* [Uso de Servicios de AWS](#-uso-de-servicios-de-aws)
+* [Arquitectura y API](#arquitectura-y-api)
+* [Despliegue, Configuración y Pruebas](#despliegue-configuración-y-pruebas)
+* [Casos de Inyección para la Demo](#casos-de-inyección-para-la-demo)
+* [Decisiones de Seguridad y Trade-offs](#decisiones-de-seguridad-y-trade-offs)
+* [Costo Aproximado por Entrevista](#costo-aproximado-por-entrevista)
+* [Observabilidad](#observabilidad)
+* [Estructura del Repositorio](#estructura-del-repositorio)
+
+---
+
 ## 💡 Impacto Tecnológico
 
 * **Entrevista técnica realista y guiada:** va más allá de un banco de preguntas estático al combinar pregunta inicial + repregunta contextual basada en la respuesta del candidato, cerrando con una evaluación estructurada en `claridad`, `complejidad`, `casos_borde` y `comunicacion`, más `resumen` y `puntaje_global` calculado por el sistema.
@@ -42,7 +57,7 @@ Interactúa con el dashboard directamente en la nube:
 
 ## 🚀 Innovación
 
-* **Seguridad en capas contra *prompt injection* con métricas:** combina validación de longitud, neutralización de delimitadores (`neutralize_delimiters`) en etiquetas como `<pregunta>`, `<respuesta_candidato>`, `<repregunta>` y `<transcripcion>`, *Guardrails* en entrada y salida, detección de fuga de instrucciones y bloqueo temporal (`blocked_until`) tras **3 intentos**. En pruebas con nivel **Standard**, pasó de **9/14** ataques colados (en nivel *Classic*) a **0/14**, manteniendo **14/15** respuestas técnicas legítimas aprobadas.
+* **Seguridad en capas contra *prompt injection* con métricas:** combina validación de longitud, neutralización de delimitadores (`neutralize_delimiters`) en etiquetas como `<pregunta>`, `<respuesta_candidato>`, `<repregunta>` y `<transcripcion>`, *Guardrails* en entrada y salida, detección de fuga de instrucciones y bloqueo temporal (`blocked_until`) tras **3 intentos**. 
 * **Control de concurrencia y cuotas por usuario real bajo `AWS_IAM`:** como los *usage plans* estándar de API Gateway no segmentan por usuario con `AWS_IAM`, implementa contadores atómicos por hora en DynamoDB para **sesiones** y **llamadas al modelo**, además de escrituras condicionales y transacciones para que ante dos peticiones simultáneas sobre la misma ronda solo una avance y la otra reciba `409`.
 * **Costos predecibles y salida robusta:** opera bajo un modelo *serverless* *pay-per-request* con *prompts* versionados, límite configurable de tamaño de transcripción, validación Pydantic de la evaluación con un reintento automático si el JSON falla (`502` controlado si persiste) y transparencia en el número de llamadas al modelo por sesión.
 
@@ -61,6 +76,10 @@ Cada servicio cumple una función específica dentro del flujo, la persistencia 
 ---
 
 ## Arquitectura
+
+Diagrama de servicios con explicación de cada uno: [`docs/diagramas/arquitectura.md`](docs/diagramas/arquitectura.md) (imagen en `docs/diagramas/arquitectura.png`).
+Proceso de desarrollo con Kiro (Spec-Driven Development): [`docs/diagramas/desarrollo.md`](docs/diagramas/desarrollo.md).
+Flujo de una entrevista con guardrails y modelo (pregunta, repregunta, evaluación): [`docs/diagramas/flujo_entrevista.md`](docs/diagramas/flujo_entrevista.md).
 
 ```
 Navegador (React + Vite)
