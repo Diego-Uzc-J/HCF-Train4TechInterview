@@ -1,0 +1,67 @@
+flowchart LR
+    user(["👤 Usuario<br/>Navegador · React + Vite"])
+
+    subgraph edge["Entrega del frontend"]
+        cf["Amazon CloudFront<br/>HTTPS · OAC · CSP / HSTS<br/>403/404 → index.html"]
+        s3f[("Amazon S3<br/>bucket privado<br/>frontend/dist")]
+    end
+
+    subgraph auth["Identidad"]
+        up["Amazon Cognito<br/>User Pool<br/>registro · login SRP"]
+        ip["Amazon Cognito<br/>Identity Pool<br/>sin anónimos"]
+        sts["AWS STS<br/>credenciales temporales"]
+        iamu["AWS IAM<br/>AuthenticatedRole<br/>solo 5 rutas de /sessions"]
+    end
+
+    subgraph api["Backend"]
+        apigw["Amazon API Gateway REST<br/>AWS_IAM · CORS · 10 rps"]
+        lambda["AWS Lambda<br/>FastAPI + Mangum<br/>Python 3.12"]
+        iaml["AWS IAM<br/>ApiFunctionRole<br/>mínimo privilegio"]
+    end
+
+    subgraph ai["IA generativa"]
+        gr["Amazon Bedrock Guardrails<br/>prompt attack · temas denegados<br/>entrada y salida"]
+        nova["Amazon Bedrock<br/>Nova Lite<br/>preguntas · repreguntas · evaluación"]
+    end
+
+    subgraph data["Datos"]
+        ddb[("Amazon DynamoDB<br/>sesiones · turnos · evaluación<br/>eventos SEC# · bloqueos · límites")]
+        kms["AWS KMS<br/>cifrado en reposo"]
+    end
+
+    subgraph obs["Observabilidad"]
+        logs["CloudWatch Logs<br/>JSON con request_id / session_id<br/>filtros de métricas"]
+        alarms["CloudWatch Alarms<br/>5xx · inyección · gasto"]
+        sns["Amazon SNS<br/>notificaciones"]
+    end
+
+    user -- "1 · HTML/JS" --> cf
+    cf -- "OAC SigV4" --> s3f
+    user -- "2 · login SRP" --> up
+    up -- "ID token" --> ip
+    ip --> sts
+    sts -. "asume" .-> iamu
+    user -- "3 · petición firmada SigV4" --> apigw
+    apigw -- "proxy" --> lambda
+    lambda -. "permisos" .-> iaml
+    lambda -- "4 · ApplyGuardrail" --> gr
+    lambda -- "5 · Converse" --> nova
+    lambda -- "6 · lectura/escritura" --> ddb
+    ddb -.-> kms
+    lambda -- "logs" --> logs
+    apigw -- "métrica 5XXError" --> alarms
+    logs -- "métricas" --> alarms
+    alarms --> sns
+
+    classDef aws fill:#FF9900,stroke:#232F3E,color:#232F3E,font-weight:bold
+    classDef sec fill:#DD344C,stroke:#232F3E,color:#fff
+    classDef store fill:#3F8624,stroke:#232F3E,color:#fff
+    classDef ml fill:#01A88D,stroke:#232F3E,color:#fff
+    classDef mon fill:#E7157B,stroke:#232F3E,color:#fff
+    classDef person fill:#fff,stroke:#232F3E,color:#232F3E
+    class cf,apigw,lambda aws
+    class up,ip,sts,iamu,iaml,kms sec
+    class s3f,ddb store
+    class gr,nova ml
+    class logs,alarms,sns mon
+    class user person

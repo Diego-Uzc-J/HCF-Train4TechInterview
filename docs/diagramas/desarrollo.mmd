@@ -1,0 +1,51 @@
+flowchart TB
+    idea(["💡 Idea: copiloto de entrevistas técnicas con Bedrock, Lambda, DynamoDB y guardrails"])
+
+    subgraph sdd["① Kiro · Spec-Driven Development (SDD): la especificación antes que el código"]
+        direction LR
+        q["Preguntas de<br/>aclaración<br/>auth · modelo · stack<br/>guardrails · privacidad"]
+        req["requirements.md<br/>historias + criterios EARS<br/>WHEN … THE SYSTEM SHALL …<br/>RF · RS · RP · RN"]
+        des["design.md<br/>arquitectura · API<br/>modelo de datos · prompts<br/>guardrails · riesgos"]
+        tasks["tasks.md<br/>Tasks 1 a 10 + 4.1<br/>guía · tests · demo<br/>requisitos que cubre"]
+        q --> req --> des --> tasks
+    end
+
+    subgraph loop["② Ciclo por tarea, repetido de la Task 1 a la Task 10"]
+        direction LR
+        impl["Implementar<br/>backend · template.yaml<br/>frontend · scripts"]
+        test["Probar<br/>pytest + moto · Vitest<br/>E2E en Chrome<br/>suite adversarial"]
+        dep["Desplegar<br/>sam build / deploy<br/>scripts/deploy.sh"]
+        ver["Verificar en AWS<br/>Bedrock real · smoke test<br/>CloudWatch · DynamoDB"]
+        doc["Documentar<br/>IMPLEMENTATION_LOG<br/>memory.md · design.md<br/>tasks.md marcada"]
+        commit["Sugerir commit<br/>git lo ejecuta<br/>el usuario"]
+        impl --> test --> dep --> ver --> doc --> commit
+        ver -. "hallazgo: se corrige<br/>y se vuelve a probar" .-> impl
+    end
+
+    subgraph ctx["Contexto persistente de Kiro (entre sesiones y tareas)"]
+        direction LR
+        st["Steering<br/>.kiro/steering/implementation-log.md<br/>registro obligatorio al cerrar cada tarea"]
+        mem["memory.md<br/>estado · decisiones · pendientes<br/>para la siguiente tarea"]
+        chg["Cambio de alcance<br/>«¿y si quiero 5 preguntas?»<br/>→ se actualizan las specs: Task 4.1"]
+    end
+
+    mvp(["🚀 MVP en AWS: frontend en CloudFront · 537 tests de backend + 252 de frontend · README y guion de demo"])
+
+    idea --> sdd
+    sdd --> loop
+    ctx -.-> loop
+    loop --> mvp
+
+    classDef kiro fill:#7B42F6,stroke:#3B1F7A,color:#fff
+    classDef ctxn fill:#C9B6FF,stroke:#3B1F7A,color:#1A1033
+    classDef work fill:#FF9900,stroke:#232F3E,color:#232F3E
+    classDef qa fill:#3F8624,stroke:#232F3E,color:#fff
+    classDef ends fill:#232F3E,stroke:#FF9900,color:#fff
+    class q,req,des,tasks kiro
+    class st,mem,chg ctxn
+    class impl,dep,commit work
+    class test,ver,doc qa
+    class idea,mvp ends
+    style sdd fill:#F3EDFF,stroke:#7B42F6
+    style loop fill:#FFF6E8,stroke:#FF9900
+    style ctx fill:#F7F4FF,stroke:#9C83E0,stroke-dasharray: 5 5

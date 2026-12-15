@@ -1,0 +1,59 @@
+sequenceDiagram
+    autonumber
+    actor U as Usuario (frontend)
+    participant L as API Gateway + Lambda<br/>(FastAPI)
+    participant G as Bedrock Guardrails<br/>(ApplyGuardrail)
+    participant M as Nova Lite<br/>entrevistador
+    participant E as Nova Lite<br/>evaluador
+    participant D as DynamoDB
+
+    rect rgb(255, 243, 224)
+    Note over U,D: ① Pregunta inicial: POST /sessions (rol, nivel, tipo, num_questions = 1)
+    U->>L: petición firmada con SigV4
+    L->>D: ¿bloqueado? + límite de sesiones y de llamadas al modelo
+    L->>M: system prompt de pregunta + rol, nivel y tipo
+    M-->>L: pregunta
+    L->>G: salida del modelo (OUTPUT) + marcadores de los system prompts
+    alt la salida pasa
+        L->>D: crea la sesión y el turno QUESTION → QUESTION_ASKED
+        L-->>U: 201 · pregunta 1 de 1
+    else salida bloqueada
+        L->>D: evento de seguridad SEC (OUTPUT, no cuenta como intento)
+        L-->>U: 502 · se puede reintentar
+    end
+    end
+
+    rect rgb(232, 245, 233)
+    Note over U,D: ② Repregunta contextual: POST /sessions/{id}/answer
+    U->>L: respuesta del candidato (máx. 4000 caracteres, si no 422)
+    L->>D: estado QUESTION_ASKED + límite de llamadas
+    L->>G: respuesta del usuario (INPUT)
+    alt prompt attack o tema denegado
+        G-->>L: bloqueada
+        L->>D: evento de seguridad SEC + intento (3 en 24 h → bloqueo de 1 h)
+        L-->>U: 400 genérico · el modelo no se llama y nada se guarda en la sesión
+    else la entrada pasa
+        L->>M: system prompt de repregunta + «pregunta» + «respuesta_candidato» (delimitada)
+        M-->>L: repregunta basada en la respuesta
+        L->>G: repregunta (OUTPUT)
+        L->>D: turnos ANSWER + FOLLOW_UP → FOLLOWUP_ASKED
+        L-->>U: 200 · repregunta
+    end
+    end
+
+    rect rgb(237, 231, 246)
+    Note over U,D: ③ Evaluación: POST /sessions/{id}/follow-up-answer (última ronda)
+    U->>L: respuesta a la repregunta
+    L->>D: estado FOLLOWUP_ASKED + límite de llamadas
+    L->>G: respuesta del usuario (INPUT)
+    G-->>L: pasa (si se bloquea: 400, igual que en ②)
+    L->>E: system prompt de evaluación + «transcripcion» completa
+    E-->>L: JSON: claridad, complejidad, casos borde, comunicación, resumen
+    opt JSON inválido (esquema o puntajes 1-10)
+        L->>E: un reintento (máximo 2 llamadas)
+        E-->>L: JSON
+    end
+    L->>G: comentarios y resumen de la evaluación (OUTPUT)
+    L->>D: turno FOLLOWUP_ANSWER + EVAL → COMPLETED
+    L-->>U: 200 · evaluación + puntaje global (media calculada por el backend)
+    end
